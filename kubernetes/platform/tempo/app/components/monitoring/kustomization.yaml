@@ -3,23 +3,16 @@
 # Prometheus scrapes Tempo's own metrics (chart `metaMonitoring.serviceMonitor`) and Grafana
 # gets the upstream Tempo mixin dashboards.
 #
-# Dashboards are vendored from grafana/tempo v2.9.0 (the chart's appVersion), compiled mixin:
-#   https://github.com/grafana/tempo/tree/v2.9.0/operations/tempo-mixin-compiled/dashboards
+# Dashboards are generated from a pinned Tempo release, never hand-copied:
 #
-# Three local modifications are applied to the upstream JSON, so a version bump must re-apply
-# them (jq snippet below):
-#   1. `datasource` / `ds` variable defaults to the `prometheus` datasource UID (upstream: "default")
-#   2. `logsds` (tempo-operational only) defaults to the `loki` datasource UID (upstream: "loki-ops")
-#   3. `cluster` / `namespace` default to "$__all" with includeAll/multi enabled (upstream pins
-#      the maintainers' own cluster `ops-eu-south-0` and namespace `tempo-ops-01`)
+#   build/src/pin.env        TEMPO_VERSION (Renovate-tracked, must equal the chart appVersion)
+#   build/src/generate.sh    clones the tag, builds the mixin with upstream's own Makefile, and
+#                            applies this repository's three local modifications
+#   make -C build tempo-mixins        regenerate ../dashboards
+#   make -C build tempo-mixins-check  regenerate and fail if the output is not committed
 #
-#   jq --indent 2 '
-#     .templating.list |= map(
-#       if (.name=="datasource" or .name=="ds") then .current={"selected":true,"text":"prometheus","value":"prometheus"}
-#       elif .name=="logsds" then .current={"selected":true,"text":"loki","value":"loki"}
-#       elif (.name=="cluster" or .name=="namespace") then
-#         .current={"selected":true,"text":"All","value":"$__all"} | .includeAll=true | .multi=true
-#       else . end)' upstream.json > dashboards/tempo-<name>.json
+# CI runs the same check (.github/workflows/tempo-mixins.yml) on any change under this component.
+# Reference documentation: docs/_docs/tracing.md, section "Observability > Grafana Dashboards".
 ---
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component

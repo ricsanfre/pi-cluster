@@ -1,0 +1,60 @@
+#!/bin/sh
+#
+# Build the Tempo mixin dashboards from a pinned Tempo release.
+#
+# Runs inside the build image (see ../../build/Dockerfile). Produces, in /out, the dashboards
+# that `../../dashboards` tracks, with this repository's three local modifications applied.
+#
+# Usage: ./generate.sh <tempo-version>   (e.g. v2.9.0)
+
+set -eu
+
+TEMPO_VERSION="${1:?usage: generate.sh <tempo-version>}"
+TEMPO_REPO="https://github.com/grafana/tempo.git"
+WORKDIR="/tmp/tempo"
+OUT="/out"
+
+# Dashboards this cluster ships. Left out on purpose:
+#   tempo-block-builder.json  Kafka ingest path, no Kafka backends here
+#   tempo-tenants.json        single-tenant deployment (overrides.defaults)
+#   tempo-backendwork.json    compaction depth, covered by writes + operational
+SHIPPED="tempo-reads tempo-writes tempo-resources tempo-operational tempo-rollout-progress"
+
+echo "==> fetching grafana/tempo ${TEMPO_VERSION}"
+git clone --quiet --depth 1 --branch "${TEMPO_VERSION}" "${TEMPO_REPO}" "${WORKDIR}"
+
+# Build with upstream's own Makefile so their jsonnetfile.lock.json stays authoritative: the
+# mixin pins grafana/jsonnet-libs at `master` in jsonnetfile.json and only the lock file
+# resolves it to a commit.
+echo "==> building the mixin (upstream Makefile: install + dashboards)"
+make -s -C "${WORKDIR}/operations/tempo-mixin" install dashboards
+
+mkdir -p "${OUT}"
+
+for dashboard in ${SHIPPED}; do
+  src="${WORKDIR}/operations/tempo-mixin-compiled/dashboards/${dashboard}.json"
+  if [ ! -f "${src}" ]; then
+    echo "ERROR: ${dashboard}.json is missing from the compiled mixin at ${TEMPO_VERSION}" >&2
+    echo "       the release may have renamed or removed it - check the mixin before bumping" >&2
+    exit 1
+  fi
+
+  # Local modifications, all three because the mixin assumes the maintainers' environment:
+  #   1. the data source variable defaults to "default" and the logs one to "loki-ops";
+  #      this cluster's Grafana exposes the Prometheus UID `prometheus` and the Loki UID `loki`
+  #   2. `cluster` / `namespace` default to the maintainers' own cluster and namespace;
+  #      this cluster applies the `cluster-relabeling` scrape class and a single namespace
+  jq --indent 2 '
+    .templating.list |= map(
+      if (.name == "datasource" or .name == "ds") then
+        .current = {"selected": true, "text": "prometheus", "value": "prometheus"}
+      elif .name == "logsds" then
+        .current = {"selected": true, "text": "loki", "value": "loki"}
+      elif (.name == "cluster" or .name == "namespace") then
+        .current = {"selected": true, "text": "All", "value": "$__all"}
+        | .includeAll = true
+        | .multi = true
+      else . end)' "${src}" > "${OUT}/${dashboard}.json"
+done
+
+echo "==> generated $(echo "${SHIPPED}" | wc -w) dashboards from ${TEMPO_VERSION}"
