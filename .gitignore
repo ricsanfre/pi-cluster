@@ -41,6 +41,10 @@
 # output and must never be committed.
 /kubernetes/platform/kube-prometheus-stack/k3s-mixins/build/out/
 
+# Tempo mixins build staging. `make tempo-mixins` writes here and then copies the
+# dashboards into ../dashboards/, so this is intermediate output too.
+/kubernetes/platform/tempo/app/components/monitoring/build/out/
+
 # Boilerplate scaffolding. `make vars-example` copies the tracked example to
 # fluxcd-app-template-vars.yaml, and `make generate-fluxcd-app` writes generated
 # manifests to output/. Both are local working files, never committed.

@@ -1,0 +1,15 @@
+# tempo helm values (monitoring)
+#
+# The chart ships the ServiceMonitor bundle behind `metaMonitoring`. Enabling it emits one
+# ServiceMonitor per component (compactor, distributor, ingester, metrics-generator, querier,
+# query-frontend, memcached) on port `http-metrics` in the tempo namespace.
+#
+# Prometheus selects every ServiceMonitor (`serviceMonitorSelector: {}`), and the
+# `cluster-relabeling` scrape class adds `cluster=pi-cluster`, so the mixin dashboards'
+# `$cluster` / `$namespace` variables resolve without extra labels.
+#
+# The chart has no dashboard support (`metaMonitoring` only has `serviceMonitor` and
+# `grafanaAgent`), so the dashboards are shipped as GrafanaDashboard CRs in this component.
+metaMonitoring:
+  serviceMonitor:
+    enabled: true

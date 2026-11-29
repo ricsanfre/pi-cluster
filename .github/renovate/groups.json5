@@ -60,6 +60,21 @@
       "group": {
         "commitMessageTopic": "{{{groupName}}} group"
       }
+    },
+    {
+      "description": ["Tempo Group"],
+      "groupName": "Tempo",
+      "matchPackageNames": [
+        "/tempo/"
+      ],
+      "matchDatasources": ["helm", "github-tags"],
+      // The dashboards in kubernetes/platform/tempo/app/components/monitoring/dashboards are
+      // generated from the Tempo release tag (build/src/pin.env), and the mixin that produces
+      // them ships inside that same release. The Helm chart and the pin therefore have to move
+      // in the same PR, or the scrape targets and the dashboards they feed drift apart.
+      "group": {
+        "commitMessageTopic": "{{{groupName}}} group"
+      }
     }
   ]
 }

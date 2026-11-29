@@ -2,7 +2,7 @@
 title: Distributed Tracing (Tempo)
 permalink: /docs/tracing/
 description: How to deploy a distributed tracing solution based on Grafana Tempo.
-last_modified_at: "19-06-2026"
+last_modified_at: "29-11-2026"
 ---
 
 
@@ -603,3 +603,219 @@ spec:
       streamingEnabled:
         search: true
 ```
+
+## Observability
+
+### Metrics
+
+Tempo exposes its own metrics in Prometheus format on the `http-metrics` port of every component.
+They are the only way to see the ingester internals — live traces, WAL and block flushes, the Go heap
+— which cAdvisor and pod logs cannot show.
+
+#### Prometheus Integration
+
+The Tempo chart ships the `ServiceMonitor` bundle behind `metaMonitoring`. In this repository it is
+environment-specific, so it lives in a kustomization component that only the prod overlay loads:
+
+```
+kubernetes/platform/tempo/app/components/monitoring/
+├── kustomization.yaml      # kind: Component - ConfigMap generators + HelmRelease patch
+├── helm-patch.yaml         # appends monitoring-values.yaml to spec.valuesFrom
+├── values.yaml
+├── grafana-dashboards.yaml # GrafanaDashboard resources
+└── dashboards/             # vendored mixin dashboards
+```
+
+The overlay references it, so no other environment inherits it:
+
+```yml
+components:
+  - ../../components/s3-backend
+  - ../../components/monitoring
+```
+
+The values it provides:
+
+```yml
+metaMonitoring:
+  serviceMonitor:
+    enabled: true
+```
+
+This emits one `ServiceMonitor` per component — `compactor`, `distributor`, `ingester`,
+`metrics-generator`, `querier`, `query-frontend` and `memcached` — all on the `http-metrics` port of
+the `tempo` namespace. Without the component nothing scrapes Tempo: the namespace has no
+`ServiceMonitor` and no `PodMonitor`, which is why the ingester memory question of the 2026-11
+incidents could only be argued from `container_memory_working_set_bytes`.
+
+No extra labels are needed. Prometheus runs with `serviceMonitorSelector: {}`, the
+`cluster-relabeling` scrape class sets `cluster=pi-cluster` on every scraped metric, and the
+`ServiceMonitor` discovery adds `namespace=tempo` — which is exactly what the bundled dashboards'
+`cluster` and `namespace` variables query.
+
+Verify the scrape:
+
+```shell
+kubectl --context picluster-prod -n tempo get servicemonitors
+kubectl --context picluster-prod -n tempo get pod tempo-ingester-0 \
+  -o jsonpath='{.status.containerStatuses[0].restartCount}{"\n"}'
+```
+
+```shell
+PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
+# one row per scraped component
+$PROM?query=count%20by%20(job)%20(up%7Bnamespace%3D%22tempo%22%7D)
+# ingester internals: live traces, blocks flushed, failed flushes
+$PROM?query=tempo_ingester_live_traces
+```
+
+#### Grafana Dashboards
+
+The dashboards come from the upstream Tempo [mixin](https://github.com/grafana/tempo/tree/main/operations/tempo-mixin),
+which is built into the same release as the server and verified by Tempo's own CI (`make check`
+in `operations/tempo-mixin` fails when the compiled output is stale). They are **generated, not
+hand-copied**: the generated JSON is committed so that the cluster stays declarative and every
+dashboard change is reviewable in a diff.
+
+```
+kubernetes/platform/tempo/app/components/monitoring/
+├── build/
+│   ├── Dockerfile          # jsonnet + jsonnet-bundler + jq, builds from the pin
+│   ├── Makefile            # tempo-mixins / tempo-mixins-check
+│   └── src/
+│       ├── pin.env         # TEMPO_VERSION - the only thing a bump changes
+│       └── generate.sh     # clone the tag, build the mixin, apply the local modifications
+├── dashboards/             # generated, committed
+└── grafana-dashboards.yaml # GrafanaDashboard resources
+```
+
+Five dashboards are generated from the compiled bundle
+(`operations/tempo-mixin-compiled/dashboards`, because several of them only exist as `.libsonnet`
+sources under `tempo-mixin/dashboards`), together with the mixin's alerting and recording rules:
+
+- `Tempo / Reads`
+- `Tempo / Writes`
+- `Tempo / Resources`
+- `Tempo Operational`
+- `Rollout progress`
+
+Three are deliberately skipped, and `src/generate.sh` holds the list:
+
+| Skipped | Reason |
+| --- | --- |
+| `tempo-block-builder` | Kafka ingest path; this cluster runs no Kafka backends |
+| `tempo-tenants` | Single-tenant deployment through `overrides.defaults` |
+| `tempo-backendwork` | Compaction depth, already covered by Writes and Operational |
+{: .table .border-dark }
+
+Three local modifications are applied by `src/generate.sh` while generating, because the mixin
+assumes the maintainers' environment — a data source named `default`, a Loki data source named
+`loki-ops`, and their own cluster and namespace:
+
+1. `datasource` / `ds` → the `prometheus` UID
+2. `logsds` → the `loki` UID
+3. `cluster` / `namespace` → `$__all`, with `includeAll` and `multi` enabled
+
+The JSON is mounted by a `configMapGenerator` into the `tempo-dashboards` ConfigMap, with the
+name-suffix hash disabled so the references stay stable. Each dashboard is wired with a
+`GrafanaDashboard` resource pointing at its ConfigMap key, the same shape used for Loki and the
+other services in this cluster:
+
+```yml
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-resources
+spec:
+  allowCrossNamespaceImport: true
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  folder: Tempo
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-resources.json
+```
+
+##### Keeping the generated files up to date
+
+The version lives in one place, `build/src/pin.env`, annotated for Renovate:
+
+```bash
+# renovate: datasource=github-tags depName=grafana/tempo
+TEMPO_VERSION=v2.9.0
+```
+
+Three things keep it honest:
+
+- **Renovate** bumps the pin, and the `Tempo` group in `.github/renovate/groups.json5` puts it in the
+  same PR as the `tempo-distributed` chart, because the mixin ships inside the release the chart
+  deploys. Chart and dashboards cannot drift apart.
+- **CI** runs `.github/workflows/tempo-mixins.yml` on any change under the Tempo monitoring
+  component or the workflow itself: it regenerates from the pin and fails when the committed JSON
+  differs, so a stale dashboard cannot be merged.
+- **The PR diff is the review.** A bump arrives as a dashboard diff, not as a blind tag update.
+
+To do it by hand — for a bump or after editing the modifications in `generate.sh`:
+
+```shell
+cd kubernetes/platform/tempo/app/components/monitoring/build
+make tempo-mixins          # regenerate ../dashboards and ../rules
+make tempo-mixins-check    # regenerate and fail if the result is not committed
+```
+
+`build/out/` is staging and ignored by Git, exactly like the k3s-mixins build directory. The
+toolchain is pinned in the Dockerfile (`go-jsonnet` and `jsonnet-bundler` versions) so that a new
+upstream jsonnet release cannot silently change the generated output and turn every build into a
+dashboard diff nobody made. Note that `TEMPO_VERSION` must stay equal to the Helm chart's
+`appVersion`; when they disagree, the scrape targets the dashboards query
+(`job=~"$namespace/<component>"`, which the chart's ServiceMonitor relabeling produces) can change
+shape.
+
+`Tempo / Resources` is the dashboard to open when the ingester is suspected of approaching its
+memory limit: it puts the Go heap next to the container working set, which separates heap growth from
+allocator and page-cache behaviour. `OPS-003` checks the same failure from the other side, through the
+restart count and `lastState.terminated.reason`.
+
+### Alerting
+
+Tempo's mixin ships alerting and recording rules in the same release, and the same build that produces
+the dashboards wraps them into two `PrometheusRule` resources in the `tempo` namespace:
+
+| Resource | Content |
+| --- | --- |
+| `tempo-alerts` | 27 alerts in the `tempo_alerts` group — ring health, compaction, ingester flushes, polling, tenant index, blocklist growth, overrides reload |
+| `tempo-rules` | 6 recording rules in the `tempo_rules` group (`cluster_namespace_job_route:tempo_request_duration_seconds:*`), consumed by the alerts |
+{: .table .border-dark }
+
+They are picked up without further wiring: Prometheus runs with `ruleSelector: {}` and
+`ruleNamespaceSelector: {}`, so a `PrometheusRule` in any namespace is loaded. The upstream
+[runbook](https://github.com/grafana/tempo/blob/main/operations/tempo-mixin/runbook.md) that the
+`runbook_url` annotations point at describes what to do for each alert.
+
+Several of the shipped alerts target components this cluster does not run — `TempoBlockBuilder*`
+(Kafka ingest path), `TempoBackendScheduler*` / `TempoBackendWorker*`, `TempoVulture*` and
+`TempoMetricsGeneratorPartitionLagCritical` (partition lag over Kafka). Their expressions select
+series that do not exist here, and none of them uses `absent()`, so they stay silent instead of
+firing on missing data. They are kept rather than filtered so the set stays identical to upstream and
+a future feature adoption needs no change to the skips list.
+
+Verify and tune:
+
+```shell
+# rules loaded by Prometheus
+kubectl --context picluster-prod -n tempo get prometheusrules
+kubectl --context picluster-prod get --raw \
+  "/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules" \
+  | jq -r '.data.groups[] | select(.name|startswith("tempo")) | "\(.name) \(.rules|length) rules"'
+
+# anything Tempo-related firing
+# query=ALERTS{alertname=~"Tempo.*"}
+```
+
+Thresholds live in the mixin's `config.libsonnet` (`_config.alerts`, e.g.
+`p99_request_threshold_seconds`, `flushes_per_hour_failed`, `outstanding_blocks_warning`). The build
+here evaluates upstream's own `alerts.jsonnet`, so overriding a threshold means adding a small jsonnet
+wrapper in `build/src/` that imports the mixin and merges `_config+::` — or patching the value in
+`generate.sh`. Either way it belongs next to the dashboard modifications in that script, so the
+divergence from upstream is visible in one place.
