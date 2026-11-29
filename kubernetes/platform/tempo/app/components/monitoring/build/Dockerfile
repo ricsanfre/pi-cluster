@@ -13,7 +13,8 @@ RUN apk add --no-cache git jq make
 # Pinned on purpose: an unpinned jsonnet would let a new upstream release change the generated
 # output, which the CI drift check would then report as a dashboard change nobody made.
 RUN go install github.com/google/go-jsonnet/cmd/jsonnet@v0.22.0 \
- && go install github.com/jsonnet-bundler/jsonnet-bundler/cmd/jb@v0.6.0
+ && go install github.com/jsonnet-bundler/jsonnet-bundler/cmd/jb@v0.6.0 \
+ && go install github.com/brancz/gojsontoyaml@v0.1.0
 
 ARG TEMPO_VERSION
 RUN test -n "${TEMPO_VERSION}" || (echo "TEMPO_VERSION build-arg is required" >&2; exit 1)

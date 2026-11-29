@@ -1,14 +1,14 @@
 # Tempo monitoring component
 #
-# Prometheus scrapes Tempo's own metrics (chart `metaMonitoring.serviceMonitor`) and Grafana
-# gets the upstream Tempo mixin dashboards.
+# Prometheus scrapes Tempo's own metrics (chart `metaMonitoring.serviceMonitor`), loads the mixin's
+# alerting and recording rules, and Grafana gets the mixin's dashboards.
 #
 # Dashboards are generated from a pinned Tempo release, never hand-copied:
 #
 #   build/src/pin.env        TEMPO_VERSION (Renovate-tracked, must equal the chart appVersion)
 #   build/src/generate.sh    clones the tag, builds the mixin with upstream's own Makefile, and
 #                            applies this repository's three local modifications
-#   make -C build tempo-mixins        regenerate ../dashboards
+#   make -C build tempo-mixins        regenerate ../dashboards and ../rules
 #   make -C build tempo-mixins-check  regenerate and fail if the output is not committed
 #
 # CI runs the same check (.github/workflows/tempo-mixins.yml) on any change under this component.
@@ -19,6 +19,8 @@ kind: Component
 
 resources:
   - grafana-dashboards.yaml
+  - rules/tempo-alerts.yaml
+  - rules/tempo-rules.yaml
 
 configMapGenerator:
   - name: tempo-dashboards

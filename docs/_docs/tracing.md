@@ -691,7 +691,7 @@ kubernetes/platform/tempo/app/components/monitoring/
 
 Five dashboards are generated from the compiled bundle
 (`operations/tempo-mixin-compiled/dashboards`, because several of them only exist as `.libsonnet`
-sources under `tempo-mixin/dashboards`):
+sources under `tempo-mixin/dashboards`), together with the mixin's alerting and recording rules:
 
 - `Tempo / Reads`
 - `Tempo / Writes`
@@ -706,6 +706,7 @@ Three are deliberately skipped, and `src/generate.sh` holds the list:
 | `tempo-block-builder` | Kafka ingest path; this cluster runs no Kafka backends |
 | `tempo-tenants` | Single-tenant deployment through `overrides.defaults` |
 | `tempo-backendwork` | Compaction depth, already covered by Writes and Operational |
+{: .table .border-dark }
 
 Three local modifications are applied by `src/generate.sh` while generating, because the mixin
 assumes the maintainers' environment — a data source named `default`, a Loki data source named
@@ -736,7 +737,7 @@ spec:
     key: tempo-resources.json
 ```
 
-##### Keeping the dashboards up to date
+##### Keeping the generated files up to date
 
 The version lives in one place, `build/src/pin.env`, annotated for Renovate:
 
@@ -759,7 +760,7 @@ To do it by hand — for a bump or after editing the modifications in `generate.
 
 ```shell
 cd kubernetes/platform/tempo/app/components/monitoring/build
-make tempo-mixins          # regenerate ../dashboards
+make tempo-mixins          # regenerate ../dashboards and ../rules
 make tempo-mixins-check    # regenerate and fail if the result is not committed
 ```
 
@@ -771,11 +772,50 @@ dashboard diff nobody made. Note that `TEMPO_VERSION` must stay equal to the Hel
 (`job=~"$namespace/<component>"`, which the chart's ServiceMonitor relabeling produces) can change
 shape.
 
-The mixin also emits `alerts.yaml` and `rules.yaml` — the same build produces them, but this
-cluster ships no Tempo alerting rules yet. Wiring them is a separate change: their thresholds are
-configurable through the mixin's `_config.alerts`.
-
 `Tempo / Resources` is the dashboard to open when the ingester is suspected of approaching its
 memory limit: it puts the Go heap next to the container working set, which separates heap growth from
 allocator and page-cache behaviour. `OPS-003` checks the same failure from the other side, through the
 restart count and `lastState.terminated.reason`.
+
+### Alerting
+
+Tempo's mixin ships alerting and recording rules in the same release, and the same build that produces
+the dashboards wraps them into two `PrometheusRule` resources in the `tempo` namespace:
+
+| Resource | Content |
+| --- | --- |
+| `tempo-alerts` | 27 alerts in the `tempo_alerts` group — ring health, compaction, ingester flushes, polling, tenant index, blocklist growth, overrides reload |
+| `tempo-rules` | 6 recording rules in the `tempo_rules` group (`cluster_namespace_job_route:tempo_request_duration_seconds:*`), consumed by the alerts |
+{: .table .border-dark }
+
+They are picked up without further wiring: Prometheus runs with `ruleSelector: {}` and
+`ruleNamespaceSelector: {}`, so a `PrometheusRule` in any namespace is loaded. The upstream
+[runbook](https://github.com/grafana/tempo/blob/main/operations/tempo-mixin/runbook.md) that the
+`runbook_url` annotations point at describes what to do for each alert.
+
+Several of the shipped alerts target components this cluster does not run — `TempoBlockBuilder*`
+(Kafka ingest path), `TempoBackendScheduler*` / `TempoBackendWorker*`, `TempoVulture*` and
+`TempoMetricsGeneratorPartitionLagCritical` (partition lag over Kafka). Their expressions select
+series that do not exist here, and none of them uses `absent()`, so they stay silent instead of
+firing on missing data. They are kept rather than filtered so the set stays identical to upstream and
+a future feature adoption needs no change to the skips list.
+
+Verify and tune:
+
+```shell
+# rules loaded by Prometheus
+kubectl --context picluster-prod -n tempo get prometheusrules
+kubectl --context picluster-prod get --raw \
+  "/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/rules" \
+  | jq -r '.data.groups[] | select(.name|startswith("tempo")) | "\(.name) \(.rules|length) rules"'
+
+# anything Tempo-related firing
+# query=ALERTS{alertname=~"Tempo.*"}
+```
+
+Thresholds live in the mixin's `config.libsonnet` (`_config.alerts`, e.g.
+`p99_request_threshold_seconds`, `flushes_per_hour_failed`, `outstanding_blocks_warning`). The build
+here evaluates upstream's own `alerts.jsonnet`, so overriding a threshold means adding a small jsonnet
+wrapper in `build/src/` that imports the mixin and merges `_config+::` — or patching the value in
+`generate.sh`. Either way it belongs next to the dashboard modifications in that script, so the
+divergence from upstream is visible in one place.

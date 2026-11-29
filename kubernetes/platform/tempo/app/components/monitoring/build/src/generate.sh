@@ -58,3 +58,32 @@ for dashboard in ${SHIPPED}; do
 done
 
 echo "==> generated $(echo "${SHIPPED}" | wc -w) dashboards from ${TEMPO_VERSION}"
+
+# ---- alerting and recording rules -------------------------------------------------------------
+# Upstream wraps both in std.manifestYamlDoc, so evaluate the objects directly instead of running
+# alerts.jsonnet/rules.jsonnet: that yields JSON, which jq can wrap into a PrometheusRule and
+# gojsontoyaml can render back to YAML.
+
+cd "${WORKDIR}/operations/tempo-mixin"
+
+jsonnet -J vendor -e '(import "mixin.libsonnet").prometheusAlerts' > /tmp/alerts.json
+jsonnet -J vendor -e '(import "mixin.libsonnet").prometheusRules' > /tmp/rules.json
+
+mkdir -p "${OUT}/rules"
+
+for kind in alerts rules; do
+  jq --arg name "tempo-${kind}" '
+    {
+      apiVersion: "monitoring.coreos.com/v1",
+      kind: "PrometheusRule",
+      metadata: {
+        name: $name,
+        labels: {"app.kubernetes.io/part-of": "tempo"}
+      },
+      spec: {groups: .groups}
+    }' "/tmp/${kind}.json" | gojsontoyaml > "${OUT}/rules/tempo-${kind}.yaml"
+
+  groups=$(jq '.groups | length' "/tmp/${kind}.json")
+  rules=$(jq '[.groups[].rules[]] | length' "/tmp/${kind}.json")
+  echo "==> tempo-${kind}: ${groups} group(s), ${rules} rule(s)"
+done

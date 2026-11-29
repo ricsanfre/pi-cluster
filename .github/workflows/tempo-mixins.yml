@@ -1,7 +1,7 @@
 ---
 name: Tempo mixins
 
-# The Tempo dashboards are generated from a pinned Tempo release (see
+# The Tempo dashboards and alerting rules are generated from a pinned Tempo release (see
 # kubernetes/platform/tempo/app/components/monitoring/build). This job regenerates them and fails
 # when the committed JSON differs, so a stale dashboard cannot be merged and a Renovate bump shows
 # the real dashboard diff in its own PR.
@@ -29,13 +29,14 @@ jobs:
       - name: Check out the codebase.
         uses: actions/checkout@v7
 
-      - name: Regenerate the mixin dashboards.
+      - name: Regenerate the mixin dashboards and rules.
         working-directory: kubernetes/platform/tempo/app/components/monitoring/build
         run: make tempo-mixins
 
-      - name: Fail if the committed dashboards are stale.
+      - name: Fail if the committed output is stale.
         run: |
-          if ! git diff --exit-code -- kubernetes/platform/tempo/app/components/monitoring/dashboards; then
-            echo "::error::Tempo dashboards are stale. Run 'make tempo-mixins' in kubernetes/platform/tempo/app/components/monitoring/build and commit the result."
+          if ! git diff --exit-code -- kubernetes/platform/tempo/app/components/monitoring/dashboards \
+                                          kubernetes/platform/tempo/app/components/monitoring/rules; then
+            echo "::error::Tempo dashboards or rules are stale. Run 'make tempo-mixins' in kubernetes/platform/tempo/app/components/monitoring/build and commit the result."
             exit 1
           fi
