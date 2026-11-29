@@ -10,7 +10,7 @@ The descheduler is a Kubernetes component that monitors node utilization and evi
 
 The cluster has a **hybrid architecture** — three x86 nodes (16GB RAM each) and four ARM64 nodes (8GB each). The Kubernetes default scheduler uses `NodeResourcesLeastAllocated` scoring, which ranks nodes by *percentage* of free resources:
 
-| Factor | x86 node (node-hp-2, 16GB) | ARM node (node6, 8GB) |
+| Factor | x86 node (node-hp-2, 16GB) | ARM node (node5, 8GB) |
 |--------|---------------------------|----------------------|
 | Platform service baseline | ~5GB allocated | ~2GB allocated |
 | Free memory (absolute) | ~11GB | ~6GB |
@@ -19,7 +19,10 @@ The cluster has a **hybrid architecture** — three x86 nodes (16GB RAM each) an
 
 The ARM nodes carry less platform overhead so their *percentage* free is higher — even though x86 nodes have more absolute capacity. The scheduler preference for higher-percentage-free nodes, combined with a complete absence of spreading constraints, means workload pods pile onto ARM nodes until they melt, while x86 nodes sit nearly idle.
 
-The descheduler fixes this by using **actual node utilization** (from the metrics-server), not resource requests, to detect and correct imbalances continuously.
+The descheduler fixes this by evicting pods off **overcommitted** nodes, measured as committed
+resource requests rather than live usage, and letting the scheduler place them again. Requests, not
+usage, is the signal that matters for placement pressure — see
+[LowNodeUtilization](#lownodeutilization) for why that distinction is load-bearing here.
 
 ## Architecture
 
@@ -32,7 +35,7 @@ The descheduler fixes this by using **actual node utilization** (from the metric
                      ▼
 ┌─────────────────────────────────────────────────────────┐
 │                 Cluster Nodes                            │
-│  node-hp-1/2/3 (x86, 16GB)  node5/6 (ARM64, 8GB)      │
+│  node-hp-1/2/3 (x86, 16GB)  node5 (ARM64, 8GB)         │
 │  node2/3/4 (ARM64, control-plane, tainted)              │
 └────────┬────────────────────────┬───────────────────────┘
          │                        │
@@ -52,8 +55,9 @@ The descheduler fixes this by using **actual node utilization** (from the metric
                          │  Deployment, 5m cycle  │
                          │                        │
                          │  LowNodeUtilization:   │
-                         │   thresholds:   20%    │
-                         │   targetThresh: 50%    │
+                         │   thresholds:   60%    │
+                         │   targetThresh: 90%    │
+                         │   (requests, not usage)│
                          │                        │
                          │  RemoveDuplicates      │
                          └────────────────────────┘
@@ -62,14 +66,17 @@ The descheduler fixes this by using **actual node utilization** (from the metric
 ### Component relationship
 
 1. **metrics-server** scrapes kubelet metrics from every node and exposes them via the `metrics.k8s.io/v1beta1` API
-2. **descheduler** queries the metrics API every 5 minutes to get actual CPU/memory/pod counts
-3. Descheduler compares actual utilization against configured thresholds to classify nodes
+2. **descheduler** runs a balance cycle every 5 minutes and classifies each node from the pods' **requests** against allocatable (see [LowNodeUtilization](#lownodeutilization))
+3. Descheduler compares each node's committed requests against the configured thresholds to classify nodes
 4. Pods on overutilized nodes are evicted (respecting protections: system-critical, PVCs, DaemonSets)
 5. kube-scheduler reschedules evicted pods onto valid nodes
 
 ## Metrics-server configuration
 
-The descheduler depends on the metrics-server for accurate, timely node metrics. The default metrics-server configuration was insufficient for this cluster.
+`metrics-server` is a cluster-wide prerequisite here (HPA CPU targets such as `fluentd`, `kubectl top`,
+dashboards). The descheduler's own classification does not read it — it is request-based, see
+[LowNodeUtilization](#lownodeutilization). The default metrics-server configuration was insufficient
+for this cluster:
 
 ### Problem: stale metrics on busy nodes
 
@@ -125,7 +132,7 @@ panic: metric-resolution should be larger than kubelet-request-timeout
 - Prune and wait enabled
 
 **HelmRelease:** `kubernetes/platform/descheduler/app/base/helm.yaml`
-- Chart: `descheduler` v0.36.0 from `https://kubernetes-sigs.github.io/descheduler`
+- Chart: `descheduler` v0.37.0 from `https://kubernetes-sigs.github.io/descheduler`
 - Mode: `Deployment` (continuous, not CronJob)
 - Interval: every 5 minutes
 - Leader election: enabled (required for Deployment mode)

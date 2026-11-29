@@ -120,7 +120,9 @@ CTX="--context picluster-prod"
 # Layer sweep
 flux get kustomizations -A $CTX | awk 'NR==1 || $5!="True"'
 flux get helmreleases -A $CTX | awk 'NR==1 || $5!="True"'
-kubectl $CTX get pods -A --no-headers | awk '{split($3,a,"/"); if (a[1]!=a[2] || $4!="Running") print}'
+# Completed pods (finished Jobs, e.g. the mongo seed Job) are healthy — exclude them or every
+# sweep reports them as a problem.
+kubectl $CTX get pods -A --no-headers | awk '{split($3,a,"/"); if (a[1]!=a[2] || ($4!="Running" && $4!="Completed")) print}'
 kubectl $CTX get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -20
 
 # Metrics and alerts
@@ -138,9 +140,11 @@ $PROM?query=fluentd_output_status_retry_count
 kubectl $CTX -n tempo get pod tempo-ingester-0 \
   -o jsonpath='{.status.containerStatuses[0].restartCount}{" "}{.status.containerStatuses[0].lastState.terminated.reason}{"\n"}'
 
-# SSO: OIDC discovery and the Grafana login form for client_id=grafana
+# SSO: OIDC discovery and the Grafana login form for client_id=grafana (realm is picluster, not homelab)
 kubectl $CTX -n keycloak get pods
-curl -s -o /dev/null -w '%{http_code}\n' https://iam.homelab.ricsanfre.com/realms/homelab/.well-known/openid-configuration
+curl -s -o /dev/null -w '%{http_code}\n' https://iam.homelab.ricsanfre.com/realms/picluster/.well-known/openid-configuration
+curl -s -o /dev/null -w '%{http_code}\n' https://grafana.homelab.ricsanfre.com/login/generic_oauth   # 302
+curl -sk -L https://grafana.homelab.ricsanfre.com/login/generic_oauth | grep -o 'kc-form-login\|<title>Sign in to picluster'  # both expected
 
 # Data services
 kubectl $CTX -n databases get clusters.postgresql.cnpg.io,mongodbcommunity,valkeyclusters
