@@ -1,0 +1,50 @@
+# Tempo monitoring component
+#
+# Prometheus scrapes Tempo's own metrics (chart `metaMonitoring.serviceMonitor`) and Grafana
+# gets the upstream Tempo mixin dashboards.
+#
+# Dashboards are vendored from grafana/tempo v2.9.0 (the chart's appVersion), compiled mixin:
+#   https://github.com/grafana/tempo/tree/v2.9.0/operations/tempo-mixin-compiled/dashboards
+#
+# Three local modifications are applied to the upstream JSON, so a version bump must re-apply
+# them (jq snippet below):
+#   1. `datasource` / `ds` variable defaults to the `prometheus` datasource UID (upstream: "default")
+#   2. `logsds` (tempo-operational only) defaults to the `loki` datasource UID (upstream: "loki-ops")
+#   3. `cluster` / `namespace` default to "$__all" with includeAll/multi enabled (upstream pins
+#      the maintainers' own cluster `ops-eu-south-0` and namespace `tempo-ops-01`)
+#
+#   jq --indent 2 '
+#     .templating.list |= map(
+#       if (.name=="datasource" or .name=="ds") then .current={"selected":true,"text":"prometheus","value":"prometheus"}
+#       elif .name=="logsds" then .current={"selected":true,"text":"loki","value":"loki"}
+#       elif (.name=="cluster" or .name=="namespace") then
+#         .current={"selected":true,"text":"All","value":"$__all"} | .includeAll=true | .multi=true
+#       else . end)' upstream.json > dashboards/tempo-<name>.json
+---
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - grafana-dashboards.yaml
+
+configMapGenerator:
+  - name: tempo-dashboards
+    options:
+      disableNameSuffixHash: true
+    files:
+      - dashboards/tempo-reads.json
+      - dashboards/tempo-writes.json
+      - dashboards/tempo-resources.json
+      - dashboards/tempo-operational.json
+      - dashboards/tempo-rollout-progress.json
+  - name: tempo-helm-values
+    behavior: merge
+    files:
+      - monitoring-values.yaml=values.yaml
+
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+      name: tempo
+    path: helm-patch.yaml

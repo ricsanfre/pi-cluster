@@ -2,7 +2,7 @@
 title: Distributed Tracing (Tempo)
 permalink: /docs/tracing/
 description: How to deploy a distributed tracing solution based on Grafana Tempo.
-last_modified_at: "19-06-2026"
+last_modified_at: "29-11-2026"
 ---
 
 
@@ -603,3 +603,126 @@ spec:
       streamingEnabled:
         search: true
 ```
+
+## Observability
+
+### Metrics
+
+Tempo exposes its own metrics in Prometheus format on the `http-metrics` port of every component.
+They are the only way to see the ingester internals — live traces, WAL and block flushes, the Go heap
+— which cAdvisor and pod logs cannot show.
+
+#### Prometheus Integration
+
+The Tempo chart ships the `ServiceMonitor` bundle behind `metaMonitoring`. In this repository it is
+environment-specific, so it lives in a kustomization component that only the prod overlay loads:
+
+```
+kubernetes/platform/tempo/app/components/monitoring/
+├── kustomization.yaml      # kind: Component - ConfigMap generators + HelmRelease patch
+├── helm-patch.yaml         # appends monitoring-values.yaml to spec.valuesFrom
+├── values.yaml
+├── grafana-dashboards.yaml # GrafanaDashboard resources
+└── dashboards/             # vendored mixin dashboards
+```
+
+The overlay references it, so no other environment inherits it:
+
+```yml
+components:
+  - ../../components/s3-backend
+  - ../../components/monitoring
+```
+
+The values it provides:
+
+```yml
+metaMonitoring:
+  serviceMonitor:
+    enabled: true
+```
+
+This emits one `ServiceMonitor` per component — `compactor`, `distributor`, `ingester`,
+`metrics-generator`, `querier`, `query-frontend` and `memcached` — all on the `http-metrics` port of
+the `tempo` namespace. Without the component nothing scrapes Tempo: the namespace has no
+`ServiceMonitor` and no `PodMonitor`, which is why the ingester memory question of the 2026-11
+incidents could only be argued from `container_memory_working_set_bytes`.
+
+No extra labels are needed. Prometheus runs with `serviceMonitorSelector: {}`, the
+`cluster-relabeling` scrape class sets `cluster=pi-cluster` on every scraped metric, and the
+`ServiceMonitor` discovery adds `namespace=tempo` — which is exactly what the bundled dashboards'
+`cluster` and `namespace` variables query.
+
+Verify the scrape:
+
+```shell
+kubectl --context picluster-prod -n tempo get servicemonitors
+kubectl --context picluster-prod -n tempo get pod tempo-ingester-0 \
+  -o jsonpath='{.status.containerStatuses[0].restartCount}{"\n"}'
+```
+
+```shell
+PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
+# one row per scraped component
+$PROM?query=count%20by%20(job)%20(up%7Bnamespace%3D%22tempo%22%7D)
+# ingester internals: live traces, blocks flushed, failed flushes
+$PROM?query=tempo_ingester_live_traces
+```
+
+#### Grafana Dashboards
+
+The upstream Tempo [mixin](https://github.com/grafana/tempo/tree/main/operations/tempo-mixin) is
+vendored at the chart's `appVersion` — **v2.9.0** — from
+`operations/tempo-mixin-compiled/dashboards`. The compiled bundle is used because several dashboards
+only exist as `.libsonnet` sources under `tempo-mixin/dashboards`. Five are onboarded:
+
+- `Tempo / Reads`
+- `Tempo / Writes`
+- `Tempo / Resources`
+- `Tempo Operational`
+- `Rollout progress`
+
+The JSON lives in `dashboards/` and is mounted by a `configMapGenerator` into the `tempo-dashboards`
+ConfigMap, with the name-suffix hash disabled so the references stay stable. Each dashboard is wired
+with a `GrafanaDashboard` resource pointing at its ConfigMap key, the same shape used for Loki and
+the other services in this cluster:
+
+```yml
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-resources
+spec:
+  allowCrossNamespaceImport: true
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  folder: Tempo
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-resources.json
+```
+
+Four dashboards of the compiled mixin are deliberately skipped: `Tempo Block Builder` (Kafka ingest
+path, and this cluster runs no Kafka backends), `Tempo Tenants` (single-tenant deployment through
+`overrides.defaults`), and `Tempo Backend Work` (compaction depth, already covered by the Writes and
+Operational dashboards).
+
+Three local modifications are applied to the upstream JSON and **must be re-applied on every version
+bump**: the mixin assumes a data source named `default`, a Loki data source named `loki-ops`, and the
+maintainers' own cluster and namespace.
+
+```shell
+jq --indent 2 '
+  .templating.list |= map(
+    if (.name=="datasource" or .name=="ds") then .current={"selected":true,"text":"prometheus","value":"prometheus"}
+    elif .name=="logsds" then .current={"selected":true,"text":"loki","value":"loki"}
+    elif (.name=="cluster" or .name=="namespace") then
+      .current={"selected":true,"text":"All","value":"$__all"} | .includeAll=true | .multi=true
+    else . end)' upstream.json > dashboards/tempo-<name>.json
+```
+
+`Tempo / Resources` is the dashboard to open when the ingester is suspected of approaching its
+memory limit: it puts the Go heap next to the container working set, which separates heap growth from
+allocator and page-cache behaviour. `OPS-003` checks the same failure from the other side, through the
+restart count and `lastState.terminated.reason`.

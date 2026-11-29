@@ -1,0 +1,83 @@
+# GrafanaDashboard resources for the Tempo mixin dashboards (grafana/tempo v2.9.0).
+# The JSON lives in dashboards/ and is mounted into the `tempo-dashboards` ConfigMap by the
+# component's configMapGenerator (name-suffix hash disabled so these refs stay stable).
+#
+# Shipped: reads (query path RED), writes (ingest path RED + compactor), resources (CPU,
+# container memory, Go heap — the panel set that answers ingester memory questions),
+# operational (full metric dump, includes the WAL/flush panels) and rollout-progress
+# (upgrade health).
+#
+# Deliberately not shipped:
+#   tempo-block-builder  — Kafka ingest path; this cluster runs no Kafka backends.
+#   tempo-tenants        — single-tenant deployment (`overrides.defaults`).
+#   tempo-backendwork    — compaction depth; covered by writes + operational here.
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-reads
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-reads.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-writes
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-writes.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-resources
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-resources.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-operational
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-operational.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-rollout-progress
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-rollout-progress.json
