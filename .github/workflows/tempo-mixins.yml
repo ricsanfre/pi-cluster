@@ -22,7 +22,7 @@ on:
 
 jobs:
   drift:
-    name: Regenerate dashboards from the pin
+    name: Regenerate mixin output from the pin
     runs-on: ubuntu-latest
 
     steps:
