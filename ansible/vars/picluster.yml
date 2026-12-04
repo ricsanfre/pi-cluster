@@ -224,7 +224,7 @@ velero_version: v1.18.2
 longhorn_version: v1.13.0
 
 # renovate: datasource=github-releases depName=istio/istio
-istio_version: 1.32.0
+istio_version: 1.32.1
 
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: v4.3.2
