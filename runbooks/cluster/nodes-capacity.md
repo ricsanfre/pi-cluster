@@ -566,9 +566,10 @@ Procedure:
    ```
 
    The playbook (`ansible/os_patch_cluster.yml`) does, per node (`serial: 1`):
-   - cordon + `kubectl drain` the node;
+   - cordon the node (stops new scheduling);
    - `apt` refresh + `apt upgrade` (**no removals**);
-   - reboot only if `/var/run/reboot-required` exists;
+   - drain **only if** `/var/run/reboot-required` exists, then reboot; k3s bundles kubelet and
+     containerd, so a reboot-free apt upgrade cannot disrupt the pod runtime and the pods stay in place;
    - `kubectl wait --for=condition=Ready` then uncordon before the next node.
 
    Control-plane nodes get an extra pre-check: it **refuses to reboot a member unless the other two
@@ -589,8 +590,9 @@ Rollback:
 1. Package upgrades are not atomically reversible. apt keeps the previous kernel, so a node that fails
    to boot can be recovered by selecting the prior kernel in GRUB (`/boot/firmware`) or by reimaging
    with `make k3s-install`.
-2. If a node does not return `Ready`, the run aborts and does not touch the next node. Follow
-   `CLUSTER-014` before resuming; do not restart a healthy control-plane member to "unstick" it.
+2. If a node does not return `Ready`, the run aborts and does not touch the next node. The node is
+   left cordoned; uncordon it after fixing the cause. Follow `CLUSTER-014` before resuming; do not
+   restart a healthy control-plane member to "unstick" it.
 
 References:
 - `ansible/os_patch_cluster.yml` — the rolling playbook; `ansible/tasks/os_patch_node.yml` — per-node steps.
