@@ -2,7 +2,7 @@
 title: Quick Start Instructions
 permalink: /docs/ansible/
 description: Quick Start guide to deploy our Raspberry Pi Kubernetes Cluster using cloud-init, ansible playbooks and FluxCD
-last_modified_at: "01-03-2026"
+last_modified_at: "05-12-2026"
 ---
 
 These are the instructions to quickly deploy Kubernetes Pi-cluster using the following tools:
@@ -432,10 +432,44 @@ After a few minutes, all nodes will be shutdown. You can notice that when the Sw
 
 ## Updating Ubuntu packages
 
-To automatically update Ubuntu OS packages, run the following command:
+There are two paths, because patching hosts **without** a cluster and patching a **live** cluster are
+different operations.
+
+### Provisioning, or after `make k3s-reset` (no running cluster)
 
 ```shell
 make os-upgrade
 ```
 
-This playbook automatically updates OS packages to the latest stable version and it performs a system reboot if needed.
+Upgrades every host in parallel and reboots each one if required. It **refuses to run when a k3s
+service is active** — use it before `make k3s-install`, or pass `FORCE=1` only when you are certain
+no cluster is running:
+
+```shell
+make os-upgrade FORCE=1
+```
+
+### A live cluster (rolling, quorum-safe)
+
+```shell
+make os-patch-cluster
+```
+
+This runs `ansible/os_patch_cluster.yml`, which patches the workers first and then the control-plane
+nodes **one at a time**:
+
+- it refuses to start if any node is `NotReady`;
+- before rebooting a control-plane node it checks the other two members are `Ready`, so etcd never
+  loses quorum (`serial: 1` keeps it at 2/3 during each reboot);
+- each node is cordoned and drained before the upgrade and uncordoned after it returns `Ready`;
+- packages are upgraded with `apt upgrade` (no removals);
+- the run stops on the first failure instead of moving to the next node.
+
+`node1` (Vault, RustFS, DNS) is intentionally excluded — a reboot re-seals Vault, so it has its own
+maintenance window (see `VAULT-006`/`MINIO-005`). See runbook `CLUSTER-017` for the full procedure.
+
+{{site.data.alerts.note}}
+`make os-upgrade` was designed for machines with no cluster installed (initial provisioning or after
+`make k3s-reset`). Running it against a live cluster would reboot up to 10 hosts at once and take etcd
+below quorum; the guard added to `update.yml` blocks that.
+{{site.data.alerts.end}}

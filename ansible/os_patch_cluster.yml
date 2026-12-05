@@ -1,0 +1,119 @@
+---
+# Rolling OS patch of a LIVE cluster.
+#
+# This is the cluster-aware counterpart to update.yml:
+#   update.yml         provisioning only (no cluster, or after `make k3s-reset`):
+#                      apt dist-upgrade + reboot, all hosts in parallel.
+#   os_patch_cluster   a running cluster: workers first, then control-plane one node
+#                      at a time, cordon/drain/uncordon, quorum guards.
+#
+# Safety properties:
+#   - serial: 1 per play          -> at most one node down at a time (etcd stays 2/3)
+#   - any_errors_fatal: true      -> stop on the first failure, never continue to the next node
+#   - pre-flight (all nodes Ready)-> refuse to start from a degraded cluster
+#   - cp pre-check (peers Ready)  -> refuse to reboot a control-plane node without a live quorum
+#   - apt upgrade: safe           -> no package removals on a live system
+#
+# node1 (Vault/RustFS/DNS) is not in k3s_master/k3s_worker and is intentionally excluded:
+# a reboot re-seals Vault; it has its own window (see VAULT-006 / MINIO-005).
+
+- name: Pre-flight — refuse to patch a degraded cluster
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
+  tasks:
+    - name: Require every node Ready before starting
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - nodes
+          - -o
+          - 'jsonpath={range .items[*]}{.metadata.name}={.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      register: os_patch_nodes_ready
+      changed_when: false
+
+    - name: Fail if any node is not Ready
+      ansible.builtin.assert:
+        that:
+          - "'=False' not in os_patch_nodes_ready.stdout"
+        fail_msg: |
+          At least one node is NotReady. Fix the cluster before a rolling patch.
+          Current state:
+          {{ os_patch_nodes_ready.stdout }}
+
+- name: Rolling OS patch — workers (one at a time)
+  hosts: k3s_worker
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  vars:
+    kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
+    os_patch_reboot_timeout: 900
+    os_patch_apt_upgrade: safe
+  tasks:
+    - name: Patch worker {{ inventory_hostname }}
+      ansible.builtin.include_tasks:
+        file: tasks/os_patch_node.yml
+
+- name: Rolling OS patch — control plane (one at a time, quorum-guarded)
+  hosts: k3s_master
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  vars:
+    kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
+    os_patch_reboot_timeout: 900
+    os_patch_apt_upgrade: safe
+    cp_peers: "{{ groups['k3s_master'] | difference([inventory_hostname]) }}"
+  tasks:
+    - name: Read the Ready condition of every other control-plane member
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - node
+          - "{{ item }}"
+          - -o
+          - 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
+      delegate_to: localhost
+      become: false
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      loop: "{{ cp_peers }}"
+      register: os_patch_peer_ready
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse to reboot {{ inventory_hostname }} unless its peers are Ready (quorum guard)
+      ansible.builtin.assert:
+        that:
+          - (os_patch_peer_ready.results | map(attribute='stdout') | map('trim') | select('equalto', 'True') | list | length) == (cp_peers | length)
+        fail_msg: |
+          Refusing to patch {{ inventory_hostname }}: not all control-plane peers are Ready.
+          Peer state: {{ os_patch_peer_ready.results | map(attribute='stdout') | list }}
+          Rebooting now would drop etcd below quorum. Fix the cluster first.
+
+    - name: Patch control-plane {{ inventory_hostname }}
+      ansible.builtin.include_tasks:
+        file: tasks/os_patch_node.yml
+
+    - name: Wait for {{ inventory_hostname }} to rejoin etcd before the next member
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - wait
+          - --for=condition=EtcdIsVoter
+          - "node/{{ inventory_hostname }}"
+          - "--timeout={{ os_patch_reboot_timeout }}s"
+      delegate_to: localhost
+      become: false
+      environment:
+        KUBECONFIG: "{{ kubeconfig }}"
+      changed_when: false

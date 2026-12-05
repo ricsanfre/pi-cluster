@@ -531,3 +531,69 @@ References:
 - Spegel FAQ (no built-in GC): <https://spegel.dev/docs/faq>
 - K3s embedded registry mirror: <https://docs.k3s.io/installation/registry-mirror>
 - containerd pinned images ignored by `crictl rmi --prune`: <https://github.com/containerd/containerd/issues/9793>
+
+## CLUSTER-017 Live-Cluster OS Patch (Rolling)
+
+<a id="runbook-cluster-017"></a>
+Runbook ID: `CLUSTER-017`
+Owner: Platform
+Severity: `Maintenance`
+
+Objective: Patch Ubuntu packages (including kernel and `linux-firmware`) on a **running** cluster
+without ever taking etcd below quorum — one node at a time, workers before the control plane.
+
+Preconditions:
+- Cluster healthy: every node `Ready`, `flux get kustomizations -A` all `True`, 0 firing alerts.
+- etcd 3/3 voters (`EtcdIsVoter=True` on node2/3/4).
+- A maintenance window that avoids 02:30–04:00 UTC (CNPG barman 02:30/02:45 → restic 03:00 →
+  Velero 04:00).
+- The Ansible runner has `kubectl` and the prod kubeconfig (`~/.kube/config` inside the runner).
+- `node1` (Vault/RustFS/DNS) is **out of scope** — a reboot re-seals Vault; use `VAULT-006`/`MINIO-005`
+  in its own window.
+
+Procedure:
+
+1. If you want to validate on a single host first, canary the least critical worker:
+
+   ```bash
+   ./ansible-runner/ansible-runner.sh ansible-playbook os_patch_cluster.yml --limit node5
+   ```
+
+2. Run the rolling patch for the whole cluster:
+
+   ```bash
+   make os-patch-cluster
+   ```
+
+   The playbook (`ansible/os_patch_cluster.yml`) does, per node (`serial: 1`):
+   - cordon + `kubectl drain` the node;
+   - `apt` refresh + `apt upgrade` (**no removals**);
+   - reboot only if `/var/run/reboot-required` exists;
+   - `kubectl wait --for=condition=Ready` then uncordon before the next node.
+
+   Control-plane nodes get an extra pre-check: it **refuses to reboot a member unless the other two
+   are `Ready`**, so etcd stays at 2/3 throughout. `any_errors_fatal` stops the run on the first
+   failure — it never proceeds to the next node.
+
+3. Do **not** use `make os-upgrade` on a live cluster: it upgrades and reboots all hosts in parallel.
+   The guard in `update.yml` refuses it when a k3s service is active (override only with
+   `make os-upgrade FORCE=1`).
+
+Verify (per node, and again at the end):
+- Node `Ready`; `kubectl get nodes` shows 3/3 control-plane members.
+- `flux get kustomizations -A` returns to all `True`; 0 firing alerts.
+- After a reboot, `uname -r` on the node matches the newly installed kernel.
+- Longhorn 19/19 volumes `attached`/`healthy`.
+
+Rollback:
+1. Package upgrades are not atomically reversible. apt keeps the previous kernel, so a node that fails
+   to boot can be recovered by selecting the prior kernel in GRUB (`/boot/firmware`) or by reimaging
+   with `make k3s-install`.
+2. If a node does not return `Ready`, the run aborts and does not touch the next node. Follow
+   `CLUSTER-014` before resuming; do not restart a healthy control-plane member to "unstick" it.
+
+References:
+- `ansible/os_patch_cluster.yml` — the rolling playbook; `ansible/tasks/os_patch_node.yml` — per-node steps.
+- `ansible/update.yml` — provisioning-only updater (refuses on a live cluster).
+- `CLUSTER-011` — cordon/drain procedure reused here.
+- `VAULT-006`, `MINIO-005` — the node1 external-services maintenance window.

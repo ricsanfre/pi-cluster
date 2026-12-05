@@ -3,6 +3,36 @@
   hosts: all
   become: true
   gather_facts: false
+  # Fail the whole run on the first host error instead of continuing to reboot more hosts.
+  any_errors_fatal: true
+
+  pre_tasks:
+    # This playbook upgrades and reboots ALL hosts in parallel (forks=10) with no drain
+    # and no quorum ordering. It is meant for hosts WITHOUT a running cluster:
+    # provisioning, or after `make k3s-reset`. Guard against the catastrophic misuse of
+    # running it against a live cluster.
+    - name: Detect an active k3s service (live cluster)
+      ansible.builtin.command: systemctl is-active k3s k3s-agent
+      register: update_k3s_state
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse to run on a live cluster unless force_os_upgrade is set
+      ansible.builtin.fail:
+        msg: |
+          A k3s service is active on {{ inventory_hostname }} ({{ update_k3s_state.stdout_lines | join(', ') }}).
+
+          update.yml upgrades and reboots ALL hosts in parallel. It is meant for hosts
+          WITHOUT a running cluster (provisioning, or after `make k3s-reset`).
+
+          For a live cluster use the rolling, quorum-safe playbook instead:
+              make os-patch-cluster
+
+          To force this playbook anyway (e.g. a host with a stale unit):
+              make os-upgrade FORCE=1
+      when:
+        - update_k3s_state.stdout_lines | select('equalto', 'active') | list | length > 0
+        - not (force_os_upgrade | default(false) | bool)
 
   tasks:
     - name: Update apt repo and cache on all Debian/Ubuntu boxes
