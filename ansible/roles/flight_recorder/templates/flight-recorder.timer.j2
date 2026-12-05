@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample control-plane pressure every {{ flight_recorder_interval }}
+
+[Timer]
+OnBootSec={{ flight_recorder_on_boot }}
+OnUnitActiveSec={{ flight_recorder_interval }}
+AccuracySec=1s
+Unit=flight-recorder.service
+
+[Install]
+WantedBy=timers.target

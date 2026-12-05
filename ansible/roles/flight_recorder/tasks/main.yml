@@ -1,0 +1,98 @@
+---
+# Control-plane flight recorder.
+#
+# TEMPORARY DIAGNOSTIC INSTRUMENTATION. `flight_recorder_state:
+# absent` removes it again; that is the intended end of life, not an exception.
+#
+# vcgencmd and /proc/pressure only exist on Raspberry Pi hardware with a kernel
+# built with PSI, so the collector is gated on the binary rather than on an
+# architecture fact: facts are not reliable when the playbook runs with --tags.
+- name: Validate flight_recorder_state
+  ansible.builtin.assert:
+    that:
+      - flight_recorder_state in ['present', 'absent']
+    fail_msg: "flight_recorder_state must be 'present' or 'absent'."
+
+- name: Check whether vcgencmd is available
+  ansible.builtin.stat:
+    path: /usr/bin/vcgencmd
+  register: flight_recorder_vcgencmd
+
+- name: Install or refresh the control-plane flight recorder
+  when:
+    - flight_recorder_state == 'present'
+    - flight_recorder_vcgencmd.stat.exists
+  block:
+    - name: Create the node_exporter textfile directory
+      ansible.builtin.file:
+        path: "{{ flight_recorder_textfile_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the flight recorder script
+      ansible.builtin.copy:
+        src: flight_recorder
+        dest: /usr/local/bin/flight_recorder
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the flight recorder service unit
+      ansible.builtin.template:
+        src: flight-recorder.service.j2
+        dest: /etc/systemd/system/flight-recorder.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd and restart the flight recorder timer
+
+    - name: Install the flight recorder timer unit
+      ansible.builtin.template:
+        src: flight-recorder.timer.j2
+        dest: /etc/systemd/system/flight-recorder.timer
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload systemd and restart the flight recorder timer
+
+    - name: Enable and start the flight recorder timer
+      ansible.builtin.systemd:
+        name: flight-recorder.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: not ansible_check_mode
+
+- name: Remove the control-plane flight recorder
+  when: flight_recorder_state == 'absent'
+  block:
+    - name: Check whether the flight recorder timer unit exists
+      ansible.builtin.stat:
+        path: /etc/systemd/system/flight-recorder.timer
+      register: flight_recorder_timer_unit
+
+    - name: Stop and disable the flight recorder timer
+      ansible.builtin.systemd:
+        name: flight-recorder.timer
+        enabled: false
+        state: stopped
+      when:
+        - flight_recorder_timer_unit.stat.exists
+        - not ansible_check_mode
+
+    - name: Remove the flight recorder units, script and textfile
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/flight-recorder.service
+        - /etc/systemd/system/flight-recorder.timer
+        - /usr/local/bin/flight_recorder
+        - "{{ flight_recorder_textfile_dir }}/cp_flight_recorder.prom"
+
+    - name: Reload systemd after removing the flight recorder
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: not ansible_check_mode

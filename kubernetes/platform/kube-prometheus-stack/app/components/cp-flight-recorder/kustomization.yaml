@@ -1,0 +1,14 @@
+---
+# Control-plane hang instrumentation.
+#
+# The sampler itself runs on the host as a 15 s systemd timer (Ansible role
+# `flight_recorder`) and writes one FLIGHT line to /var/log/syslog, which the
+# in-cluster fluent-bit DaemonSet already tails on every node. This component
+# only adds the alerting on top: the recorder living in the journal -> fluentd
+# -> Loki path is what survives a userspace freeze, so the rules must not
+# depend on the frozen node being reachable.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - prometheus-rule.yaml

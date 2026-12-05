@@ -13,6 +13,7 @@ components:
   - ../../components/flux-monitoring
   - ../../components/open-telemetry-receiver
   - ../../components/rpi-power
+  - ../../components/cp-flight-recorder
 
 configMapGenerator:
   - name: kube-prometheus-stack-helm-values

@@ -134,6 +134,14 @@ vault_venv_path: "/opt/vault-venv"
 rpi_metrics_textfile_dir: /var/lib/node_exporter
 
 ################################
+# flight_recorder collector
+################################
+# Same reason as rpi_metrics_textfile_dir: node1 runs its own node_exporter
+# with --collector.textfile.directory=/var/lib/node_exporter, one level above
+# the role default.
+flight_recorder_textfile_dir: /var/lib/node_exporter
+
+################################
 # Fluent-bit Agent configuration
 ################################
 
