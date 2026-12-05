@@ -26,6 +26,12 @@ configMapGenerator:
   - name: tempo-dashboards
     options:
       disableNameSuffixHash: true
+      # The dashboard JSON contains Prometheus `label_replace` capture references like `${1}`
+      # (and Grafana `$__rate_interval`). Flux post-build envsubst runs in strict mode over every
+      # resource of the tempo-app Kustomization and fails on the undefined `${1}`. Opt this ConfigMap
+      # out so the JSON reaches Grafana verbatim (Flux docs: "Post build variable substitution").
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
     files:
       - dashboards/tempo-reads.json
       - dashboards/tempo-writes.json
