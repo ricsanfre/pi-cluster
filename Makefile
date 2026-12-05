@@ -41,6 +41,8 @@ ANSIBLE_LOCAL_COLLECTIONS_DIR := $(HOME)/.ansible/collections
 	external-services-reset \
 	openwrt-certbot-tls \
 	deploy-monitoring-agent \
+	instrument-nodes \
+	remove-instrumentation \
 	shutdown-k3s-worker \
 	shutdown-k3s-master \
 	shutdown-picluster \
@@ -154,6 +156,12 @@ openwrt-certbot-tls: ## Generate gateway TLS certificate via certbot
 
 deploy-monitoring-agent: ## Deploy monitoring agent
 	$(RUNNER) ansible-playbook deploy_monitoring_agent.yml
+
+instrument-nodes: ## Install/refresh the 15 s control-plane flight recorder on the Raspberry Pi nodes
+	$(RUNNER) ansible-playbook setup_picluster.yml --tags "instrument"
+
+remove-instrumentation: ## Remove the temporary control-plane flight recorder from the Raspberry Pi nodes
+	$(RUNNER) ansible-playbook setup_picluster.yml --tags "instrument" -e flight_recorder_state=absent
 
 shutdown-k3s-worker: ## Shutdown worker nodes in 1 minute
 	$(RUNNER) ansible -b -m shell -a "shutdown -h 1 min" k3s_worker

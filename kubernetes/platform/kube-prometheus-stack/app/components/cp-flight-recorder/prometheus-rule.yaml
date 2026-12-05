@@ -1,0 +1,53 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cp-flight-recorder
+  labels:
+    app.kubernetes.io/component: monitoring
+    app.kubernetes.io/part-of: kube-prometheus-stack
+spec:
+  groups:
+  - name: control-plane.flight-recorder
+    rules:
+    # A control-plane userspace freeze shows up as node_exporter going silent
+    # while the node still answers ICMP/TCP. The stock kube-prometheus
+    # KubeNodeNotReady waits 15m and NodeExporterScrapeFailing (rpi-power) waits
+    # 10m; both are too slow when two frozen members cost etcd quorum in ~8 min.
+    - alert: ControlPlaneNodeExporterDown
+      expr: up{job="node-exporter", kubernetes_node=~"node2|node3|node4"} == 0
+      for: 2m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Control-plane node {{ $labels.kubernetes_node }} stopped exporting metrics"
+        description: >-
+          Prometheus cannot scrape node_exporter on control-plane member
+          {{ $labels.kubernetes_node }} for 2 minutes. This is the earliest
+          cluster-side signal of a userspace freeze (CLUSTER-014): the node may
+          still answer ICMP and accept TCP/22 without ever sending an SSH
+          banner. Do not restart the healthy etcd members. Read the last
+          flight-recorder line for that host from Loki
+          ({job="fluentd", host="{{ $labels.kubernetes_node }}"}) |= "FLIGHT"
+          and follow CLUSTER-014.
+
+    # The sampler is only useful if it is still running when the node hangs.
+    # A healthy node that stops producing samples means the timer or the
+    # textfile collector broke, not that the node is frozen (that is the rule
+    # above).
+    - alert: ControlPlaneFlightRecorderMissing
+      expr: |
+        (up{job="node-exporter", kubernetes_node=~"node2|node3|node4"} == 1)
+          unless on (kubernetes_node)
+        cp_flight_recorder_last_run_timestamp_seconds
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Control-plane flight recorder missing on {{ $labels.kubernetes_node }}"
+        description: >-
+          {{ $labels.kubernetes_node }} is reachable, but exports no
+          cp_flight_recorder_last_run_timestamp_seconds. The flight-recorder
+          timer (flight-recorder.timer, Ansible role flight_recorder) or
+          node_exporter's textfile collector is not working on that node, so
+          the next hang will not be sampled.

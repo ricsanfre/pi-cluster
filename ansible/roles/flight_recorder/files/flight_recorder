@@ -1,0 +1,105 @@
+#!/bin/bash
+# One-line flight recorder for the Raspberry Pi nodes.
+#
+# Runs from flight-recorder.timer every 15 s as root. The line goes to stdout,
+# which systemd writes to the journal. The nodes run journald with
+# ForwardToSyslog=yes, so the same line reaches /var/log/syslog, which the
+# in-cluster fluent-bit DaemonSet tails on every node (including the control
+# plane) into fluentd -> Loki. That existing pipeline is what makes the last
+# sample survive a userspace freeze: by the time a hung node stops answering,
+# the line is already on the data plane.
+#
+# Keep every command best-effort. A sampler that fails must not spam the
+# journal every 15 s; a stale cp_flight_recorder_last_run_timestamp_seconds is
+# the failure signal instead.
+
+set -u
+
+TEXTFILE_DIR="${TEXTFILE_DIR:-/var/lib/node_exporter/textfile}"
+TEXTFILE="${TEXTFILE_DIR}/cp_flight_recorder.prom"
+
+host="$(hostname -s 2>/dev/null || hostname)"
+now="$(date -u +%FT%TZ)"
+epoch="$(date -u +%s)"
+
+read -r uptime _ < /proc/uptime 2>/dev/null || uptime="?"
+read -r load1 load5 load15 _ < /proc/loadavg 2>/dev/null || {
+    load1="-"
+    load5="-"
+    load15="-"
+}
+
+# avg10 for one line ("some" or "full") of a /proc/pressure file.
+psi_avg10() {
+    awk -v line="$2" '
+        $1 == line {
+            for (i = 1; i <= NF; i++) {
+                split($i, kv, "=")
+                if (kv[1] == "avg10") { print kv[2]; exit }
+            }
+        }
+    ' "$1" 2>/dev/null
+}
+
+# "some/full"; CPU has no "full" line, so the second value is "-".
+psi() {
+    local some full
+    some="$(psi_avg10 "$1" some)"
+    full="$(psi_avg10 "$1" full)"
+    printf '%s/%s' "${some:--}" "${full:--}"
+}
+
+psi_cpu="$(psi /proc/pressure/cpu)"
+psi_io="$(psi /proc/pressure/io)"
+psi_mem="$(psi /proc/pressure/memory)"
+
+# Processes in uninterruptible sleep. This is the signal that separates a
+# D-state I/O hang from userspace starvation.
+d_state="$(ps -eo stat= 2>/dev/null | grep -c '^D' || true)"
+
+# Raw sticky bitmask: bit 0 under-voltage now, bit 2 throttled now, bits 16-19
+# occurred since boot. The register clears at a power-cycle, so sampling it is
+# the only way to keep the evidence of a hang that ends in a power-cycle.
+throttled_hex="$(vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=//p')"
+throttled_hex="${throttled_hex:--}"
+throttled_dec=""
+case "${throttled_hex}" in
+    0x* | 0X*) throttled_dec="$((throttled_hex))" ;;
+esac
+
+# Kernel messages that point at the USB-SSD path. The count is since boot, so
+# a reset between two samples stays visible after dmesg_tail has moved on.
+kernel_io_errors="$(dmesg 2>/dev/null | grep -icE 'uas_eh|reset high|I/O error|blocked for more than' || true)"
+dmesg_tail="$(dmesg 2>/dev/null | tail -1 | tr '\t\r\n' '   ' | cut -c1-180)"
+
+echo "FLIGHT host=${host} ts=${now} uptime=${uptime%%.*} load=${load1},${load5},${load15} psi_cpu=${psi_cpu} psi_io=${psi_io} psi_mem=${psi_mem} d_state=${d_state} throttled=${throttled_hex} kernel_io_errors=${kernel_io_errors} dmesg_tail=${dmesg_tail}"
+
+# Textfile metrics for the signals node_exporter does not already expose.
+# PSI is exported by node_exporter's pressure collector (node_pressure_*), load
+# by node_load*, and the throttle bits by rpi_metrics on these hosts; D-state,
+# the kernel error count and the RTC-independent /proc/uptime are not.
+if [ -d "${TEXTFILE_DIR}" ]; then
+    tmp="${TEXTFILE}.tmp.$$"
+    {
+        # Omit a metric entirely when its value is unavailable: a HELP line
+        # without a sample is legal but makes the file harder to read.
+        emit() {
+            [ -n "$2" ] || return 0
+            printf '# HELP %s %s\n# TYPE %s gauge\n%s %s\n' \
+                "$1" "$3" "$1" "$1" "$2"
+        }
+        emit cp_flight_recorder_last_run_timestamp_seconds "${epoch}" \
+            "Wall-clock time of the last successful sample."
+        emit cp_flight_recorder_uptime_seconds "${uptime%%.*}" \
+            "Host uptime from /proc/uptime (RTC-independent)."
+        emit cp_flight_recorder_d_state_processes "${d_state}" \
+            "Processes in uninterruptible sleep."
+        emit cp_flight_recorder_throttled_bits "${throttled_dec}" \
+            "Raw vcgencmd get_throttled bitmask."
+        emit cp_flight_recorder_kernel_io_errors "${kernel_io_errors}" \
+            "Kernel USB/IO error lines since boot."
+    } >"${tmp}" 2>/dev/null && chmod 0644 "${tmp}" && mv -f "${tmp}" "${TEXTFILE}"
+    rm -f "${tmp}" 2>/dev/null
+fi
+
+exit 0

@@ -1,0 +1,7 @@
+---
+- name: Reload systemd and restart the flight recorder timer
+  ansible.builtin.systemd:
+    name: flight-recorder.timer
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode

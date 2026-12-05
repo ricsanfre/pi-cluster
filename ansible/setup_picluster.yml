@@ -95,3 +95,18 @@
   roles:
     - role: rpi_metrics
       tags: [metrics]
+
+# Control-plane flight recorder.
+# TEMPORARY diagnostic instrumentation: a 15 s sampler writes one line to
+# journald -> /var/log/syslog, which the in-cluster fluent-bit DaemonSet
+# already ships to fluentd -> Loki. It records PSI/D-state/throttle immediately
+# before a userspace freeze. Remove with: --tags instrument -e flight_recorder_state=absent
+- name: Configure the control-plane flight recorder
+  hosts: raspberrypi
+  gather_facts: true
+  tags: [node, instrument]
+  become: true
+  serial: 1
+  roles:
+    - role: flight_recorder
+      tags: [instrument]

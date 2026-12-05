@@ -1,0 +1,11 @@
+[Unit]
+Description=Control-plane flight recorder sample
+
+[Service]
+Type=oneshot
+# ForwardToSyslog is enabled on these hosts, so this stdout line reaches
+# /var/log/syslog and the in-cluster fluent-bit host input.
+SyslogIdentifier=cp-flight-recorder
+Environment=TEXTFILE_DIR={{ flight_recorder_textfile_dir }}
+ExecStart=/usr/local/bin/flight_recorder
+Nice=10
