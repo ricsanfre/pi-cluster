@@ -8,7 +8,7 @@ last_modified_at: "05-12-2026"
 These are the instructions to quickly deploy Kubernetes Pi-cluster using the following tools:
 - [cloud-init](https://cloudinit.readthedocs.io/en/latest/): to automate initial OS installation/configuration on each node of the cluster
 - [Ansible](https://docs.ansible.com/): to automatically configure cluster nodes, and orchestrate the installation and configuration, via Terraform, of external services (DNS, DHCP, Firewall, S3 Storage server, Hashicorp Vault),  K3S, and bootstrapping the cluster through installation and configuration of FluxCD
-- Terraform/[OpenTofu](https://opentofu.io/): to configure external servies like Hashicorp Vault and MinIO S3 server.
+- Terraform/[OpenTofu](https://opentofu.io/): to configure external services like Hashicorp Vault and RustFS S3 server.
 - [Flux CD](https://fluxcd.io/): to automatically deploy Applications to Kuberenetes cluster from manifest files in Git repository.
 
 {{site.data.alerts.note}}
@@ -221,9 +221,9 @@ Follow the installation procedure indicated in ["Ubuntu OS Installation"](/docs/
 {: .table .border-dark }
 
 
-In above user-data files, `hostname` field need to be changed for each node (node1-node6).
+In above user-data files, `hostname` field need to be changed for each node.
 
-In `network-config` file `addresses` field need to be updated for each node (node1-node6), assigning the proper static `10.0.0.X/24` address.
+In `network-config` file `addresses` field need to be updated for each node, assigning the proper static `10.0.0.X/24` address.
 
 {{site.data.alerts.warning}}**About SSH keys**
 
@@ -310,15 +310,15 @@ During execution, you may be prompted for:
 
 {{site.data.alerts.end}}
 
-### Deploy Minio and Hashicorp Vault 
+### Deploy RustFS and HashiCorp Vault 
 
-External services including HashiCorp Vault and MinIO are deployed together using the automated orchestration playbook. This process:
+External services including HashiCorp Vault and RustFS are deployed together using the automated orchestration playbook. This process:
 
 1. Deploys and unseals HashiCorp Vault
 2. Configures Vault with Terraform (KV engine, policies, authentication)
 3. Terraform also generates random credentials used in the cluster and stores all cluster credentials in Vault
-4. Deploys MinIO using credentials from Vault
-5. Configures MinIO with Terraform (bucket and users needed for all backup cluster services)
+4. Deploys RustFS using credentials from Vault
+5. Configures RustFS with Terraform (bucket and users needed for all backup cluster services; the MinIO-compatible S3 API and Terraform provider are used against RustFS)
 6. Loads non-randomized keys in Vault (GitHubPat, DDNS, IONOS, etc.)
 
 {{site.data.alerts.tip}}
@@ -342,12 +342,12 @@ IONOS DNS API credentials and GitHub PAT are loaded from the secret files create
 
 ## Configuring OS level backup (restic)
 
-Automate backup tasks at OS level with restic in all nodes (`node1-node6`) running the command:
+Automate backup tasks at OS level with restic in every node running the command:
 
 ```shell
 make configure-os-backup
 ```
-Minio S3 server VM, `s3`, hosted in Public Cloud (Oracle Cloud Infrastructure), will be used as backup backend.
+The RustFS S3 server running on `node1` is used as the backup backend (it replaced MinIO; the S3 API and Terraform provider remain MinIO-compatible).
 
 {{site.data.alerts.note}}
 
