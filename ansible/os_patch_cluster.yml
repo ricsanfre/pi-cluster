@@ -5,7 +5,7 @@
 #   update.yml         provisioning only (no cluster, or after `make k3s-reset`):
 #                      apt dist-upgrade + reboot, all hosts in parallel.
 #   os_patch_cluster   a running cluster: workers first, then control-plane one node
-#                      at a time, cordon/drain/uncordon, quorum guards.
+#                      at a time, cordon, conditional drain, uncordon, quorum guards.
 #
 # Safety properties:
 #   - serial: 1 per play          -> at most one node down at a time (etcd stays 2/3)
@@ -13,6 +13,9 @@
 #   - pre-flight (all nodes Ready)-> refuse to start from a degraded cluster
 #   - cp pre-check (peers Ready)  -> refuse to reboot a control-plane node without a live quorum
 #   - apt upgrade: safe           -> no package removals on a live system
+#   - drain only on reboot        -> k3s bundles kubelet/containerd, so a reboot-free
+#                                    apt upgrade cannot disrupt the pod runtime; the node
+#                                    stays cordoned for the window but its pods stay put
 #
 # node1 (Vault/RustFS/DNS) is not in k3s_master/k3s_worker and is intentionally excluded:
 # a reboot re-seals Vault; it has its own window (see VAULT-006 / MINIO-005).
