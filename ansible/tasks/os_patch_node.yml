@@ -1,0 +1,87 @@
+---
+# Per-node steps for a rolling patch of a LIVE cluster.
+# Included by os_patch_cluster.yml, once per node (serial: 1).
+#
+# Expects these variables from the calling play:
+#   inventory_hostname        - the node being patched
+#   kubeconfig                - path to the prod kubeconfig used by kubectl on localhost
+#   os_patch_reboot_timeout   - seconds to wait for the node to return Ready
+#   os_patch_apt_upgrade      - apt upgrade mode (safe | dist); safe on a live cluster
+
+- name: Cordon and drain {{ inventory_hostname }} (retry on transient API errors)
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -o pipefail
+      for attempt in $(seq 1 6); do
+        out=$(kubectl drain "{{ inventory_hostname }}" \
+          --ignore-daemonsets --delete-emptydir-data \
+          --grace-period=60 --timeout=10m 2>&1)
+        rc=$?
+        printf '%s\n' "$out"
+        if [ "$rc" -eq 0 ]; then
+          exit 0
+        fi
+        # A lost control-plane member or a kube-vip failover makes the API briefly
+        # unreachable mid-drain; retry those. Fail fast on a real drain blocker (PDB).
+        if printf '%s' "$out" | grep -qiE 'connection refused|no route to host|i/o timeout|unexpected EOF|serviceunavailable|context deadline exceeded'; then
+          echo "transient API error while draining; retrying in 20s (attempt ${attempt}/6)"
+          sleep 20
+          continue
+        fi
+        exit "$rc"
+      done
+      exit 1
+  delegate_to: localhost
+  become: false
+  environment:
+    KUBECONFIG: "{{ kubeconfig }}"
+  register: os_patch_drain
+  changed_when: true
+
+- name: Refresh apt cache on {{ inventory_hostname }}
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Upgrade packages on {{ inventory_hostname }} (no removals)
+  ansible.builtin.apt:
+    upgrade: "{{ os_patch_apt_upgrade }}"
+    autoremove: false
+
+- name: Check whether a reboot is required on {{ inventory_hostname }}
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: os_patch_reboot_required
+
+- name: Reboot {{ inventory_hostname }} if required
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ os_patch_reboot_timeout }}"
+    test_command: uptime
+  when: os_patch_reboot_required.stat.exists
+
+- name: Wait for {{ inventory_hostname }} to be Ready again
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - wait
+      - --for=condition=Ready
+      - "node/{{ inventory_hostname }}"
+      - "--timeout={{ os_patch_reboot_timeout }}s"
+  delegate_to: localhost
+  become: false
+  environment:
+    KUBECONFIG: "{{ kubeconfig }}"
+  changed_when: false
+
+- name: Uncordon {{ inventory_hostname }}
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - uncordon
+      - "{{ inventory_hostname }}"
+  delegate_to: localhost
+  become: false
+  environment:
+    KUBECONFIG: "{{ kubeconfig }}"
+  changed_when: true

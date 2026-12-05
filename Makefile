@@ -25,6 +25,7 @@ ANSIBLE_LOCAL_COLLECTIONS_DIR := $(HOME)/.ansible/collections
 	init \
 	secret-files \
 	os-upgrade \
+	os-patch-cluster \
 	external-setup \
 	nodes-setup \
 	dns-setup \
@@ -102,8 +103,11 @@ init: os-upgrade nodes-setup external-services configure-os-backup k3s-install k
 secret-files: ## Create encrypted/local secret files for Ansible runs
 	$(RUNNER) ansible-playbook create_secret_files.yml
 
-os-upgrade: ## Upgrade OS packages on target nodes
-	$(RUNNER) ansible-playbook update.yml
+os-upgrade: ## Upgrade OS packages on target nodes (provisioning; refuses on a live cluster — use os-patch-cluster)
+	$(RUNNER) ansible-playbook update.yml $(if $(FORCE),-e force_os_upgrade=true,)
+
+os-patch-cluster: ## Rolling, quorum-safe OS patch of a live cluster (workers then control plane, one at a time)
+	$(RUNNER) ansible-playbook os_patch_cluster.yml
 
 external-setup: ## Configure external services host prerequisites
 	$(RUNNER) ansible-playbook setup_picluster.yml --tags "external"

@@ -2,13 +2,13 @@
 title: Quick Start Instructions
 permalink: /docs/ansible/
 description: Quick Start guide to deploy our Raspberry Pi Kubernetes Cluster using cloud-init, ansible playbooks and FluxCD
-last_modified_at: "01-03-2026"
+last_modified_at: "05-12-2026"
 ---
 
 These are the instructions to quickly deploy Kubernetes Pi-cluster using the following tools:
 - [cloud-init](https://cloudinit.readthedocs.io/en/latest/): to automate initial OS installation/configuration on each node of the cluster
 - [Ansible](https://docs.ansible.com/): to automatically configure cluster nodes, and orchestrate the installation and configuration, via Terraform, of external services (DNS, DHCP, Firewall, S3 Storage server, Hashicorp Vault),  K3S, and bootstrapping the cluster through installation and configuration of FluxCD
-- Terraform/[OpenTofu](https://opentofu.io/): to configure external servies like Hashicorp Vault and MinIO S3 server.
+- Terraform/[OpenTofu](https://opentofu.io/): to configure external services like Hashicorp Vault and RustFS S3 server.
 - [Flux CD](https://fluxcd.io/): to automatically deploy Applications to Kuberenetes cluster from manifest files in Git repository.
 
 {{site.data.alerts.note}}
@@ -221,9 +221,9 @@ Follow the installation procedure indicated in ["Ubuntu OS Installation"](/docs/
 {: .table .border-dark }
 
 
-In above user-data files, `hostname` field need to be changed for each node (node1-node6).
+In above user-data files, `hostname` field need to be changed for each node.
 
-In `network-config` file `addresses` field need to be updated for each node (node1-node6), assigning the proper static `10.0.0.X/24` address.
+In `network-config` file `addresses` field need to be updated for each node, assigning the proper static `10.0.0.X/24` address.
 
 {{site.data.alerts.warning}}**About SSH keys**
 
@@ -310,15 +310,15 @@ During execution, you may be prompted for:
 
 {{site.data.alerts.end}}
 
-### Deploy Minio and Hashicorp Vault 
+### Deploy RustFS and HashiCorp Vault 
 
-External services including HashiCorp Vault and MinIO are deployed together using the automated orchestration playbook. This process:
+External services including HashiCorp Vault and RustFS are deployed together using the automated orchestration playbook. This process:
 
 1. Deploys and unseals HashiCorp Vault
 2. Configures Vault with Terraform (KV engine, policies, authentication)
 3. Terraform also generates random credentials used in the cluster and stores all cluster credentials in Vault
-4. Deploys MinIO using credentials from Vault
-5. Configures MinIO with Terraform (bucket and users needed for all backup cluster services)
+4. Deploys RustFS using credentials from Vault
+5. Configures RustFS with Terraform (bucket and users needed for all backup cluster services; the MinIO-compatible S3 API and Terraform provider are used against RustFS)
 6. Loads non-randomized keys in Vault (GitHubPat, DDNS, IONOS, etc.)
 
 {{site.data.alerts.tip}}
@@ -342,12 +342,12 @@ IONOS DNS API credentials and GitHub PAT are loaded from the secret files create
 
 ## Configuring OS level backup (restic)
 
-Automate backup tasks at OS level with restic in all nodes (`node1-node6`) running the command:
+Automate backup tasks at OS level with restic in every node running the command:
 
 ```shell
 make configure-os-backup
 ```
-Minio S3 server VM, `s3`, hosted in Public Cloud (Oracle Cloud Infrastructure), will be used as backup backend.
+The RustFS S3 server running on `node1` is used as the backup backend (it replaced MinIO; the S3 API and Terraform provider remain MinIO-compatible).
 
 {{site.data.alerts.note}}
 
@@ -432,10 +432,44 @@ After a few minutes, all nodes will be shutdown. You can notice that when the Sw
 
 ## Updating Ubuntu packages
 
-To automatically update Ubuntu OS packages, run the following command:
+There are two paths, because patching hosts **without** a cluster and patching a **live** cluster are
+different operations.
+
+### Provisioning, or after `make k3s-reset` (no running cluster)
 
 ```shell
 make os-upgrade
 ```
 
-This playbook automatically updates OS packages to the latest stable version and it performs a system reboot if needed.
+Upgrades every host in parallel and reboots each one if required. It **refuses to run when a k3s
+service is active** — use it before `make k3s-install`, or pass `FORCE=1` only when you are certain
+no cluster is running:
+
+```shell
+make os-upgrade FORCE=1
+```
+
+### A live cluster (rolling, quorum-safe)
+
+```shell
+make os-patch-cluster
+```
+
+This runs `ansible/os_patch_cluster.yml`, which patches the workers first and then the control-plane
+nodes **one at a time**:
+
+- it refuses to start if any node is `NotReady`;
+- before rebooting a control-plane node it checks the other two members are `Ready`, so etcd never
+  loses quorum (`serial: 1` keeps it at 2/3 during each reboot);
+- each node is cordoned and drained before the upgrade and uncordoned after it returns `Ready`;
+- packages are upgraded with `apt upgrade` (no removals);
+- the run stops on the first failure instead of moving to the next node.
+
+`node1` (Vault, RustFS, DNS) is intentionally excluded — a reboot re-seals Vault, so it has its own
+maintenance window (see `VAULT-006`/`MINIO-005`). See runbook `CLUSTER-017` for the full procedure.
+
+{{site.data.alerts.note}}
+`make os-upgrade` was designed for machines with no cluster installed (initial provisioning or after
+`make k3s-reset`). Running it against a live cluster would reboot up to 10 hosts at once and take etcd
+below quorum; the guard added to `update.yml` blocks that.
+{{site.data.alerts.end}}
