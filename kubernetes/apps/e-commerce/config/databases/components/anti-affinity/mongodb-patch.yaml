@@ -9,10 +9,13 @@ spec:
         spec:
           affinity:
             nodeAffinity:
-              preferredDuringSchedulingIgnoredDuringExecution:
-                - weight: 100
-                  preference:
-                    matchExpressions:
+              # MongoDB's server images (mongodb-community-server) are amd64-only.
+              # This used to be `preferred`, so a reschedule could land a member on
+              # an arm64 node, where the binary dies with SIGILL (exit 132). Require
+              # amd64 so that can never happen.
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
                       - key: kubernetes.io/arch
                         operator: In
                         values:
