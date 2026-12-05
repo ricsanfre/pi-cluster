@@ -8,16 +8,30 @@
 #   os_patch_reboot_timeout   - seconds to wait for the node to return Ready
 #   os_patch_apt_upgrade      - apt upgrade mode (safe | dist); safe on a live cluster
 
-- name: Cordon and drain {{ inventory_hostname }}
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - drain
-      - "{{ inventory_hostname }}"
-      - --ignore-daemonsets
-      - --delete-emptydir-data
-      - --grace-period=60
-      - --timeout=15m
+- name: Cordon and drain {{ inventory_hostname }} (retry on transient API errors)
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -o pipefail
+      for attempt in $(seq 1 6); do
+        out=$(kubectl drain "{{ inventory_hostname }}" \
+          --ignore-daemonsets --delete-emptydir-data \
+          --grace-period=60 --timeout=10m 2>&1)
+        rc=$?
+        printf '%s\n' "$out"
+        if [ "$rc" -eq 0 ]; then
+          exit 0
+        fi
+        # A lost control-plane member or a kube-vip failover makes the API briefly
+        # unreachable mid-drain; retry those. Fail fast on a real drain blocker (PDB).
+        if printf '%s' "$out" | grep -qiE 'connection refused|no route to host|i/o timeout|unexpected EOF|serviceunavailable|context deadline exceeded'; then
+          echo "transient API error while draining; retrying in 20s (attempt ${attempt}/6)"
+          sleep 20
+          continue
+        fi
+        exit "$rc"
+      done
+      exit 1
   delegate_to: localhost
   become: false
   environment:
