@@ -40,11 +40,20 @@ instance:
       # measured busiest apiserver series 20 req/s at concurrency 20 vs 8 req/s at 3, and
       # slow_apply 316/min vs 146/min. helm-controller applies release manifests; source-controller
       # only fetches artifacts and needs no throttle.
+      # The 2026-12-06 control-plane recurrence showed etcd stalling under the reconcile burst on
+      # the USB SSDs, so drop kustomize/helm to 2 and cap their API client rate; this also makes the
+      # post-incident Flux resume gentler.
       - # kustomize-controller: the server-side applies (the writes)
         patch: |
           - op: add
             path: /spec/template/spec/containers/0/args/-
-            value: --concurrent=4
+            value: --concurrent=2
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --kube-api-qps=20
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --kube-api-burst=40
         target:
           kind: Deployment
           name: kustomize-controller
@@ -52,7 +61,13 @@ instance:
         patch: |
           - op: add
             path: /spec/template/spec/containers/0/args/-
-            value: --concurrent=6
+            value: --concurrent=2
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --kube-api-qps=20
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --kube-api-burst=40
         target:
           kind: Deployment
           name: helm-controller
