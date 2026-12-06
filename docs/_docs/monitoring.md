@@ -1439,6 +1439,10 @@ Using [jsonnet](https://jsonnet.org/) the kubernetes dashboards and Prometheus r
 
 Instead of installing go locally as described in the Adin's blog, we will generate a jsonnet development environment using docker to build everything and extract the required yaml files
 
+{{site.data.alerts.important}}
+These manifests are applied directly by Flux/Kustomize, not rendered by Helm. Do **not** escape the template delimiters in the generated rule files as the kube-prometheus-stack chart does: the escaped form reaches the `PrometheusRule` and Prometheus prints the placeholder text instead of expanding the label and value (visible in Alertmanager and the Telegram notifications). The rules kustomization disables Flux post-build substitution (`kustomize.toolkit.fluxcd.io/substitute: disabled`) so `$labels` and `$value` stay intact.
+{{site.data.alerts.end}}
+
 The following steps will create the following directory structure and files
 ```shell
 k3s-mixins
