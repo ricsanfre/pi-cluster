@@ -132,6 +132,24 @@ spec:
     remediation:
       retries: 3
       remediateLastFailure: true
+  # The ztunnel chart has no affinity value; patch the DaemonSet so the ambient
+  # data plane stays off the control-plane nodes (which run no application pods).
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: DaemonSet
+              name: ztunnel
+            patch: |-
+              - op: add
+                path: /spec/template/spec/affinity
+                value:
+                  nodeAffinity:
+                    requiredDuringSchedulingIgnoredDuringExecution:
+                      nodeSelectorTerms:
+                        - matchExpressions:
+                            - key: node-role.kubernetes.io/control-plane
+                              operator: DoesNotExist
   valuesFrom:
   - kind: ConfigMap
     name: istio-ztunnel-base-values

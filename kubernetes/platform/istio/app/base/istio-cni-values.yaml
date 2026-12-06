@@ -1,2 +1,11 @@
 # istio-cni helm values (base)
+#
+# Control-plane nodes run no application pods; keep the ambient CNI off them.
 profile: ambient
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
