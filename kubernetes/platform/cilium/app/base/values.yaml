@@ -1,9 +1,11 @@
 # cilium helm values (base)
 
-# Increase the k8s api client rate limit to avoid being limited due to increased API usage 
+# Lower the k8s api client rate limit to reduce apiserver/etcd churn from the whole
+# fleet during reconcile bursts (control-plane stabilization, 2026-12-06).
+# Was 50/200; slower convergence is the accepted trade-off.
 k8sClientRateLimit:
-  qps: 50
-  burst: 200
+  qps: 20
+  burst: 50
 
 
 # Avoid having to manually restart the Cilium pods on config changes 
