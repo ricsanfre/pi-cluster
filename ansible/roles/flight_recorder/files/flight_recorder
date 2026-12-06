@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-line flight recorder for the Raspberry Pi nodes.
 #
-# Runs from flight-recorder.timer every 15 s as root. The line goes to stdout,
+# Runs from flight-recorder.timer every 5 s as root. The line goes to stdout,
 # which systemd writes to the journal. The nodes run journald with
 # ForwardToSyslog=yes, so the same line reaches /var/log/syslog, which the
 # in-cluster fluent-bit DaemonSet tails on every node (including the control
@@ -23,11 +23,17 @@ now="$(date -u +%FT%TZ)"
 epoch="$(date -u +%s)"
 
 read -r uptime _ < /proc/uptime 2>/dev/null || uptime="?"
-read -r load1 load5 load15 _ < /proc/loadavg 2>/dev/null || {
+read -r load1 load5 load15 runq _ < /proc/loadavg 2>/dev/null || {
     load1="-"
     load5="-"
     load15="-"
+    runq="-"
 }
+
+# The remaining memory headroom in MiB. PSI is the pressure signal; this is the
+# absolute ceiling that a 15 s sample can otherwise miss between ticks.
+mem_avail_mib="$(awk '/^MemAvailable:/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null)"
+mem_avail_mib="${mem_avail_mib:--}"
 
 # avg10 for one line ("some" or "full") of a /proc/pressure file.
 psi_avg10() {
@@ -72,7 +78,7 @@ esac
 kernel_io_errors="$(dmesg 2>/dev/null | grep -icE 'uas_eh|reset high|I/O error|blocked for more than' || true)"
 dmesg_tail="$(dmesg 2>/dev/null | tail -1 | tr '\t\r\n' '   ' | cut -c1-180)"
 
-echo "FLIGHT host=${host} ts=${now} uptime=${uptime%%.*} load=${load1},${load5},${load15} psi_cpu=${psi_cpu} psi_io=${psi_io} psi_mem=${psi_mem} d_state=${d_state} throttled=${throttled_hex} kernel_io_errors=${kernel_io_errors} dmesg_tail=${dmesg_tail}"
+echo "FLIGHT host=${host} ts=${now} uptime=${uptime%%.*} load=${load1},${load5},${load15} run=${runq} mem_available_mib=${mem_avail_mib} psi_cpu=${psi_cpu} psi_io=${psi_io} psi_mem=${psi_mem} d_state=${d_state} throttled=${throttled_hex} kernel_io_errors=${kernel_io_errors} dmesg_tail=${dmesg_tail}"
 
 # Textfile metrics for the signals node_exporter does not already expose.
 # PSI is exported by node_exporter's pressure collector (node_pressure_*), load
