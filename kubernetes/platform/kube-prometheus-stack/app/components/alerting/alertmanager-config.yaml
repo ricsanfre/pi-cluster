@@ -2,6 +2,12 @@
 # Single Telegram receiver for every alert. The chat ID is not a credential (it
 # is useless without the bot token, which stays in Vault); the operator's CRD
 # requires it as an int64, so it is kept here.
+#
+# This resource must stay in the Alertmanager's namespace: the prod overlay sets
+# alertmanagerConfigMatcherStrategy to OnNamespaceExceptForAlertmanagerNamespace,
+# which lets a config in that namespace route alerts from every namespace. In
+# any other namespace the operator would inject a namespace="<ns>" matcher and
+# silently drop the rest.
 apiVersion: monitoring.coreos.com/v1alpha1
 kind: AlertmanagerConfig
 metadata:
