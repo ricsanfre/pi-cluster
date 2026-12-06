@@ -2,7 +2,7 @@
 title: Kubernetes development environment
 permalink: /docs/dev/
 description: How to configure a development environment for the Pi Cluster using K3D, with a manual walkthrough and an automated base + profiles workflow.
-last_modified_at: "14-11-2026"
+last_modified_at: "06-12-2026"
 
 ---
 
@@ -1038,10 +1038,11 @@ Installation using `Helm` (Release 3):
   externalIPs:
     enabled: true
 
-  # Increase the k8s api client rate limit to avoid being limited due to increased API usage 
+  # Raise the k8s api client rate limit above the 5/10 default, which L2 announcements
+  # exhaust. The shared base values use 20/50 to bound apiserver/etcd churn.
   k8sClientRateLimit:
-    qps: 50
-    burst: 200
+    qps: 20
+    burst: 50
   
   # Istio configuration
   # https://docs.cilium.io/en/latest/network/servicemesh/istio/
