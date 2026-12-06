@@ -74,6 +74,11 @@ k3s_server_config:
   node-taint:
     - 'node-role.kubernetes.io/control-plane:NoSchedule'
   etcd-expose-metrics: true
+  # Widen the etcd liveness budget for the slow USB SSDs (ASM105x + DRAM-less A400).
+  # The 2026-12-06 hang showed etcd leader heartbeat overruns and 5 s linearized-read stalls.
+  etcd-arg:
+    - 'heartbeat-interval=500'
+    - 'election-timeout=5000'
   kubelet-arg:
     - 'config=/etc/rancher/k3s/kubelet.config'
   # kube-proxy-arg:
