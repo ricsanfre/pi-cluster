@@ -39,7 +39,8 @@ servers:
   - name: reload
   - name: loadbalance
 
-# Enable deployment on control-nodes
+# Keep the control-plane toleration for the cold-boot path (no workers yet).
+# At steady state prefer workers; the cp nodes remain a fallback.
 tolerations:
   - key: "node-role.kubernetes.io/control-plane"
     operator: "Exists"
@@ -47,3 +48,11 @@ tolerations:
   - key: "node-role.kubernetes.io/master"
     operator: "Exists"
     effect: "NoSchedule"
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
