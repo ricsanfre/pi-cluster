@@ -10,7 +10,7 @@
 # processes, the live under-voltage/throttle bits and the last kernel line. The
 # sample goes to stdout (journald -> /var/log/syslog) and is therefore already
 # on the data plane in Loki before a node can stop answering.
-flight_recorder_interval: 15s
+flight_recorder_interval: 5s
 
 # present = install/refresh (default); absent = stop and remove. The instrumentation
 # is temporary, so `absent` is the planned end of life, not an exception.

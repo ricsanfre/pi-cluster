@@ -157,7 +157,7 @@ openwrt-certbot-tls: ## Generate gateway TLS certificate via certbot
 deploy-monitoring-agent: ## Deploy monitoring agent
 	$(RUNNER) ansible-playbook deploy_monitoring_agent.yml
 
-instrument-nodes: ## Install/refresh the 15 s control-plane flight recorder on the Raspberry Pi nodes
+instrument-nodes: ## Install/refresh the 5 s control-plane flight recorder on the Raspberry Pi nodes
 	$(RUNNER) ansible-playbook setup_picluster.yml --tags "instrument"
 
 remove-instrumentation: ## Remove the temporary control-plane flight recorder from the Raspberry Pi nodes
