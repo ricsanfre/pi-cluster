@@ -3,6 +3,12 @@
 # AlertManager configuration
 alertmanager:
   alertmanagerSpec:
+    # The alerting component lives in this namespace and must route alerts from
+    # every namespace (flux-system, longhorn-system, ...). The default
+    # OnNamespace strategy injects namespace="kube-prom-stack" into its route,
+    # which drops everything else at the null receiver.
+    alertmanagerConfigMatcherStrategy:
+      type: OnNamespaceExceptForAlertmanagerNamespace
     # Configure access to AlertManager via subdomain
     externalUrl: http://alertmanager.${CLUSTER_DOMAIN}
     # HA configuration: number of Alertmanager pods
