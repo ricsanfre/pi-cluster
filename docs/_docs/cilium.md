@@ -2,7 +2,7 @@
 title: Cilium (Kubernetes CNI)
 permalink: /docs/cilium/
 description: How to install Cilium CNI in the picluster.
-last_modified_at: "27-03-2026"
+last_modified_at: "06-12-2026"
 ---
 
 [Cilium](https://cilium.io/) is an open source, cloud native solution for providing, securing, and observing network connectivity between workloads, powered by [eBPF](https://ebpf.io/) Kernel technology.
@@ -125,10 +125,11 @@ Installation using `Helm` (Release 3):
   externalIPs:
     enabled: true
 
-  # Increase the k8s api client rate limit to avoid being limited due to increased API usage 
+  # Raise the k8s api client rate limit above the 5/10 default, which L2 announcements
+  # exhaust. The repo uses 20/50 to bound apiserver/etcd churn on the 4 GB control plane.
   k8sClientRateLimit:
-    qps: 50
-    burst: 200
+    qps: 20
+    burst: 50
   ```
 
 - Step 4: Install Cilium in kube-system namespace
@@ -198,14 +199,16 @@ Installation using `Helm` (Release 3):
   K3s has an API server proxy listening in 127.0.0.1:6444 on all nodes in the cluster, so it is not needed to point to external virtual IP address.
 
 
-- Increase the k8s api client rate limit to avoid being limited due to increased API usage
-  
+- Size the k8s api client rate limit above the default
+
   ```yaml 
   k8sClientRateLimit:
-    qps: 50
-    burst: 200
+    qps: 20
+    burst: 50
   ```
   The leader election process, used by L2 annoucements, continually generates API traffic, so API request. The default client rate limit is 5 QPS (query per second) with allowed bursts up to 10 QPS. this default limit is quickly reached when utilizing L2 announcements and thus users should size the client rate limit accordingly.
+
+  This repository uses **20/50** (lowered from 50/200 during the 2026-12 control-plane stabilization) so that the fleet's API churn does not saturate the 4 GB ARM control plane during reconcile bursts. Raise it again if Cilium converges too slowly under heavy churn.
 
   See details in [Cilium L2 announcements documentation](https://docs.cilium.io/en/latest/network/l2-announcements/#sizing-client-rate-limit)
 
