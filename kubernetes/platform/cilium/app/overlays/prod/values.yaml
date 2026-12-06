@@ -1,9 +1,16 @@
 # cilium helm values (prod overlay)
 
 operator:
-  # Install operator on master node
-  nodeSelector:
-    node-role.kubernetes.io/control-plane: "true"
+  # Keep the operator schedulable on cp for the cold-boot cluster-pool IPAM path, but
+  # prefer workers at steady state. Any node drain/upgrade reschedules it.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: DoesNotExist
 
 # K3s API endpoint (k3s is configured with 6444 in prod)
 k8sServiceHost: 127.0.0.1
