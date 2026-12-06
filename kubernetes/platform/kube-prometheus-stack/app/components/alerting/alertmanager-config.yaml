@@ -1,0 +1,26 @@
+---
+# Single Telegram receiver for every alert. The chat ID is not a credential (it
+# is useless without the bot token, which stays in Vault); the operator's CRD
+# requires it as an int64, so it is kept here.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: telegram
+  labels:
+    app.kubernetes.io/component: alerting
+    app.kubernetes.io/part-of: kube-prometheus-stack
+spec:
+  route:
+    receiver: telegram
+    groupBy: ["alertname", "kubernetes_node", "namespace"]
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+  receivers:
+    - name: telegram
+      telegramConfigs:
+        - botToken:
+            name: alertmanager-telegram
+            key: bot-token
+          chatID: 9001183229
+          sendResolved: true

@@ -1,0 +1,51 @@
+---
+# Control-plane memory alerting.
+#
+# NodeMemoryHighUtilization (node-exporter mixin) only fires when MemAvailable
+# falls below 10% (~380 MiB on these 4 GB nodes), which is already inside the
+# direct-reclaim window that froze node4 on 2026-12-06. These rules add an
+# earlier warning and watch the PSI stall signal that precedes a userspace hang.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: control-plane-memory
+  labels:
+    app.kubernetes.io/component: monitoring
+    app.kubernetes.io/part-of: kube-prometheus-stack
+spec:
+  groups:
+  - name: control-plane.memory
+    rules:
+    - alert: ControlPlaneMemoryLow
+      expr: |
+        node_memory_MemAvailable_bytes{job="node-exporter", kubernetes_node=~"node2|node3|node4"}
+          < 500 * 1024 * 1024
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Control-plane node {{ $labels.kubernetes_node }} has little reclaimable memory"
+        description: >-
+          MemAvailable on {{ $labels.kubernetes_node }} stayed below 500 MiB for
+          10 minutes. Much of it is reclaimable page cache, so this is not yet an
+          outage, but the node is close to the direct-reclaim window. Compare
+          node_memory_Active_anon_bytes + node_memory_Inactive_anon_bytes (the
+          unreclaimable floor) before acting, and check whether the peak is
+          following a Flux reconcile tick.
+
+    - alert: ControlPlaneMemoryPressure
+      expr: |
+        rate(node_pressure_memory_stalled_seconds_total{job="node-exporter", kubernetes_node=~"node2|node3|node4"}[5m])
+          * 100 > 5
+      for: 5m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Control-plane node {{ $labels.kubernetes_node }} is stalling on memory"
+        description: >-
+          More than 5% of the last 5 minutes was lost to memory pressure on
+          {{ $labels.kubernetes_node }}. This is the signal that preceded the
+          userspace freeze on 2026-12-06 (PSI memory 85-91% at the peak); a node
+          can still accept TCP and answer ICMP while frozen. Read the last
+          flight-recorder line for that host ({job="fluentd",
+          host="{{ $labels.kubernetes_node }}"} |= "FLIGHT") and follow CLUSTER-014.

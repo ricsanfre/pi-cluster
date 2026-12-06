@@ -1,0 +1,14 @@
+---
+# Alertmanager delivery and control-plane memory alerting.
+#
+# Alertmanager has no receiver by default: alerts are evaluated and then dropped.
+# This component wires a Telegram receiver (bot token from Vault via External
+# Secrets) and the control-plane memory rules that were missing from the stock
+# kube-prometheus mixin (NodeMemoryHighUtilization only fires below 10%).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - external-secret.yaml
+  - alertmanager-config.yaml
+  - prometheus-rule.yaml

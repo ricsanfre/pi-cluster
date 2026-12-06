@@ -297,6 +297,7 @@ Generate secret files in `~/.secret` before deploying external services:
 
 - `ionos-credentials.ini` (for IONOS DNS / Let's Encrypt)
 - `github-pat.ini` (for FluxCD private repository when `git_private_repo=true`)
+- `telegram.ini` (optional; Alertmanager notifications — token and chat ID created in Telegram, see [Monitoring - Alert delivery](/docs/prometheus/#alert-delivery-telegram))
 
 ```shell
 make secret-files
