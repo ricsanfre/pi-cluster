@@ -21,7 +21,11 @@ Original version from Adin's post has be updated to
 - Include etcd mixin. Etcd metrics are exposed by k3s in the same way of the rest. So they can alsob be obtained from kubelet endpoint
 - Adding showMultiCluster config option to several of the mixins, so "cluster" variable in Dashboards is not displayed. This obtain same outcomes as kube-prom-stack helm chart hacking scripts generating manifest files from mixins:
   https://github.com/prometheus-community/helm-charts/blob/main/charts/kube-prometheus-stack/hack/sync_grafana_dashboards.py#L171
-- Fixing issue with `generate.sh` script: dashboard yaml files not to be escaped.
+- `generate.sh` does not escape `{{ }}` in the rules (or the dashboards). The kube-prometheus-stack
+  chart escapes them because its manifests are embedded in Helm templates; these files are applied
+  directly by Flux/Kustomize, so the escaped form reaches the `PrometheusRule` and Prometheus renders
+  the literal `{{ $labels.instance }}` instead of the label value. The rules kustomization disables
+  Flux post-build substitution (`kustomize.toolkit.fluxcd.io/substitute: disabled`) instead.
 - Selecting the Prometheus and Prometheus Operator targets by their real job names (`kube-prometheus-stack-prometheus` and `kube-prometheus-stack-operator`). The mixins default to `job="prometheus"` and `job="prometheus-operator"`, which match nothing in this cluster, so every rule of those two mixes stayed silent.
 - Rewriting the upstream `KubeletDown` expression. It compares two counts `on (cluster)`, but Prometheus does not attach external labels to the synthetic `up` series, so the right-hand side has no `cluster` label, `unless on (cluster)` never matches and the alert fires permanently. `main.jsonnet` replaces it with `absent(up{job="kubelet", metrics_path="/metrics"} == 1)`.
 
