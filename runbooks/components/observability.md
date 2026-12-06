@@ -123,6 +123,15 @@ service proxy).
    `~/.secrets/telegram.ini`, run `make load-external-services-keys`, then force the
    `ExternalSecret` refresh (it polls hourly).
 
+8. Literal placeholders in the message body (`{{ $labels... }}`, `{{ $value }}`) are a **rule**
+   problem, not an Alertmanager one: the `PrometheusRule` annotation still carries the Helm-escaped
+   `{{`{{`}}` form. Check the live rule and fix the mixin generator (see #2029), not the receiver.
+
+```bash
+kubectl --context picluster-prod get prometheusrule -n kube-prom-stack node-exporter -o json \
+  | jq -r '.spec.groups[].rules[] | select(.alert=="NodeCPUHighUsage") | .annotations.description'
+```
+
 Verify:
 - The test message arrives at the chat.
 - `alertmanager_notifications_total{integration="telegram"}` increases and `failed_total` does not.
