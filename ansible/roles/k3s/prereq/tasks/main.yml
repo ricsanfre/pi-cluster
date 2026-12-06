@@ -47,6 +47,18 @@
     - { name: fs.inotify.max_user_instances, value: "512" }
     - { name: fs.inotify.max_user_watches, value: "256000" }
 
+# Reserve a reclaim margin on the 4 GB control-plane nodes; workers keep the defaults.
+- name: Tune VM reclaim on control-plane nodes
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    state: present
+    reload: true
+  loop:
+    - { name: vm.min_free_kbytes, value: "65536" }
+    - { name: vm.watermark_scale_factor, value: "150" }
+  when: "'k3s_master' in group_names"
+
 - name: Disable swap memory
   ansible.builtin.include_tasks: disable_swap.yml
 
