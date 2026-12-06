@@ -39,6 +39,105 @@ Rollback:
 1. Revert monitor changes to last known-good commit.
 2. Reconcile monitoring Kustomization.
 
+## OBS-002 Alertmanager Notification Failures
+
+<a id="runbook-obs-002"></a>
+Runbook ID: `OBS-002`
+Owner: Observability Platform
+Severity: `SEV-2`
+
+Objective: Restore delivery when Prometheus evaluates a rule and Alertmanager shows the alert, but no notification arrives at the receiver.
+
+Preconditions:
+- `kubectl --context picluster-prod` and `flux`
+- `~/.secrets/telegram.ini` on the controller (token and chat ID). Never print or paste the token.
+
+Procedure:
+
+1. Confirm the alert reached Alertmanager, not just Prometheus.
+
+```bash
+kubectl --context picluster-prod get --raw \
+  "/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/alerts" \
+  | jq -r '.data.alerts[] | "\(.labels.alertname) \(.state)"'
+kubectl --context picluster-prod -n kube-prom-stack port-forward svc/kube-prometheus-stack-alertmanager 19093:9093
+curl -s http://127.0.0.1:19093/api/v2/alerts | jq -r '.[] | "\(.labels.alertname) ns=\(.labels.namespace // "-") state=\(.status.state) inhibited=\(.status.inhibitedBy|length)"'
+```
+
+2. Confirm a receiver exists. The chart ships none: the generated config has only `receivers: - name: "null"` and every alert is dropped.
+
+```bash
+kubectl --context picluster-prod -n kube-prom-stack get alertmanagerconfig,externalsecret
+kubectl --context picluster-prod get --raw \
+  "/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-alertmanager:9093/proxy/api/v2/status" \
+  | jq -r '.config.original' | grep -E '^receivers:|^- name:'
+```
+
+3. Check the **namespace matcher trap** (the most common cause after a receiver is added). With the default `OnNamespace` strategy the operator injects `namespace="<config-namespace>"` into the first-level route, so alerts from any other namespace fall through to `null`.
+
+```bash
+kubectl --context picluster-prod get --raw \
+  "/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-alertmanager:9093/proxy/api/v2/status" \
+  | jq -r '.config.original' | sed -n '/^route:/,/^receivers:/p' | grep -E 'receiver:|namespace='
+```
+
+Fix in Git: `alertmanagerSpec.alertmanagerConfigMatcherStrategy.type` =
+`OnNamespaceExceptForAlertmanagerNamespace` when the `AlertmanagerConfig` is in the
+Alertmanager's namespace (the prod setup), or `None` for a config in another namespace.
+Reconcile `kube-prometheus-stack-app`; no pod restart is needed.
+
+4. Check the secret sync, and do not confuse it with the startup race. The operator rejects an
+   `AlertmanagerConfig` whose secret does not exist yet:
+
+```bash
+kubectl --context picluster-prod -n kube-prom-stack get externalsecret alertmanager-telegram   # SecretSynced / True
+kubectl --context picluster-prod -n kube-prom-stack logs deploy/kube-prometheus-stack-operator --since=10m \
+  | grep -E 'skipping alertmanagerconfig|sync alertmanager'
+```
+
+A single `unable to get secret "alertmanager-telegram"` right after the first apply is the race;
+the operator retries on its resync (~5 min). Persistent warnings mean the ExternalSecret is failing.
+
+5. Prove the token/chat pair independently of Alertmanager. Run on the controller; do not paste the
+   token into a ticket or chat:
+
+```bash
+source <(grep -E '^(bot_token|chat_id)' ~/.secrets/telegram.ini | sed 's/ *= */=/')
+curl -s -X POST "https://api.telegram.org/bot${bot_token}/sendMessage" \
+  -d "chat_id=${chat_id}" -d "text=alert delivery test"
+```
+
+6. Send a synthetic alert through Alertmanager and read the counters:
+
+```bash
+printf '[{"labels":{"alertname":"DeliveryTest","severity":"info","namespace":"kube-prom-stack"},"annotations":{"summary":"delivery test"},"startsAt":"%s","endsAt":"%s"}]\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date -u -d '+3 min' +%Y-%m-%dT%H:%M:%SZ)" > /tmp/alert.json
+curl -s -X POST -H 'Content-Type: application/json' --data @/tmp/alert.json http://127.0.0.1:19093/api/v2/alerts
+```
+
+Then check `alertmanager_notifications_total{integration="telegram"}` increments and
+`alertmanager_notifications_failed_total{integration="telegram"}` stays 0 (through the Prometheus
+service proxy).
+
+7. Rotate the token only when it is suspected compromised: `@BotFather` `/revoke`, update
+   `~/.secrets/telegram.ini`, run `make load-external-services-keys`, then force the
+   `ExternalSecret` refresh (it polls hourly).
+
+Verify:
+- The test message arrives at the chat.
+- `alertmanager_notifications_total{integration="telegram"}` increases and `failed_total` does not.
+- The generated route has no unexpected `namespace=` matcher.
+
+Rollback:
+1. Revert the values/component commit and reconcile `kube-prometheus-stack-app`.
+2. Reverting to the `null` receiver stops delivery entirely — use it only to unblock a broken
+   Alertmanager, then fix forward.
+
+References:
+- `kubernetes/platform/kube-prometheus-stack/app/components/alerting/`
+- `docs/_docs/monitoring.md` (Alert delivery)
+- `operational-status/prod/cluster-status.md` (alerting timeline and gotchas)
+
 ## OBS-004 Loki Ingestion and Retention Issues
 
 <a id="runbook-obs-004"></a>
