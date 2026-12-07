@@ -2,17 +2,17 @@ FROM alpine/kubectl:1.37.2 AS kubectl
 
 FROM alpine/helm:4.3.2 AS helm
 
-FROM alpine:3.25 AS tofu
+FROM alpine:3.24 AS tofu
 COPY --from=ghcr.io/opentofu/opentofu:1.13.9 /usr/local/bin/tofu /usr/local/bin/tofu
 
 # kubectl, helm and opentofu are also pinned in .mise.toml, which is the source
 # of truth. Bump both files together: `make check-runner-versions` (run by CI)
 # fails when they disagree.
 
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 ARG ANSIBLE_GALAXY_CLI_COLLECTION_OPTS=--ignore-certs
 ARG ANSIBLE_GALAXY_CLI_ROLE_OPTS=--ignore-certs
 ENV UV_LINK_MODE=copy
