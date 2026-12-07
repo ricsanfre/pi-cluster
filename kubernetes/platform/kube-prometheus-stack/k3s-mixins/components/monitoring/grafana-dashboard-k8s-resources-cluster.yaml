@@ -42,7 +42,7 @@ spec:
                     "y": 0
                 },
                 "id": 1,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -77,7 +77,7 @@ spec:
                     "y": 0
                 },
                 "id": 2,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -112,7 +112,7 @@ spec:
                     "y": 0
                 },
                 "id": 3,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -147,7 +147,7 @@ spec:
                     "y": 0
                 },
                 "id": 4,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -182,7 +182,7 @@ spec:
                     "y": 0
                 },
                 "id": 5,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -217,7 +217,7 @@ spec:
                     "y": 0
                 },
                 "id": 6,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "colorMode": "none"
                 },
@@ -256,7 +256,7 @@ spec:
                     "y": 6
                 },
                 "id": 7,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -472,7 +472,7 @@ spec:
                     "y": 18
                 },
                 "id": 9,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -888,7 +888,7 @@ spec:
                     "y": 36
                 },
                 "id": 12,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -939,7 +939,7 @@ spec:
                     "y": 42
                 },
                 "id": 13,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -990,7 +990,7 @@ spec:
                     "y": 48
                 },
                 "id": 14,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1041,7 +1041,7 @@ spec:
                     "y": 54
                 },
                 "id": 15,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1092,7 +1092,7 @@ spec:
                     "y": 60
                 },
                 "id": 16,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1143,7 +1143,7 @@ spec:
                     "y": 66
                 },
                 "id": 17,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1194,7 +1194,7 @@ spec:
                     "y": 72
                 },
                 "id": 18,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1245,7 +1245,7 @@ spec:
                     "y": 78
                 },
                 "id": 19,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1296,7 +1296,7 @@ spec:
                     "y": 84
                 },
                 "id": 20,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1347,7 +1347,7 @@ spec:
                     "y": 90
                 },
                 "id": 21,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1573,6 +1573,72 @@ spec:
                     "refresh": 2,
                     "sort": 1,
                     "type": "query"
+                },
+                {
+                    "auto": true,
+                    "auto_count": 300,
+                    "auto_min": "15s",
+                    "current": {
+                        "selected": false,
+                        "text": "auto",
+                        "value": "$__auto_interval_interval"
+                    },
+                    "label": "interval",
+                    "name": "interval",
+                    "options": [
+                        {
+                            "selected": true,
+                            "text": "auto",
+                            "value": "$__auto_interval_interval"
+                        },
+                        {
+                            "selected": false,
+                            "text": "15s",
+                            "value": "15s"
+                        },
+                        {
+                            "selected": false,
+                            "text": "30s",
+                            "value": "30s"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1m",
+                            "value": "1m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "5m",
+                            "value": "5m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "15m",
+                            "value": "15m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "30m",
+                            "value": "30m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1h",
+                            "value": "1h"
+                        },
+                        {
+                            "selected": false,
+                            "text": "6h",
+                            "value": "6h"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1d",
+                            "value": "1d"
+                        }
+                    ],
+                    "query": "15s,30s,1m,5m,15m,30m,1h,6h,1d",
+                    "type": "interval"
                 }
             ]
         },

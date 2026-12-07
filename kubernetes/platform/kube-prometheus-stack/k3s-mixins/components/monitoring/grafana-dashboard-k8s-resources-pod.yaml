@@ -98,7 +98,7 @@ spec:
                     "y": 0
                 },
                 "id": 1,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -204,7 +204,7 @@ spec:
                     "y": 7
                 },
                 "id": 2,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -429,7 +429,7 @@ spec:
                     "y": 21
                 },
                 "id": 4,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -660,7 +660,7 @@ spec:
                     "y": 35
                 },
                 "id": 6,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -711,7 +711,7 @@ spec:
                     "y": 35
                 },
                 "id": 7,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -762,7 +762,7 @@ spec:
                     "y": 42
                 },
                 "id": 8,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -813,7 +813,7 @@ spec:
                     "y": 42
                 },
                 "id": 9,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -864,7 +864,7 @@ spec:
                     "y": 49
                 },
                 "id": 10,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -915,7 +915,7 @@ spec:
                     "y": 49
                 },
                 "id": 11,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -966,7 +966,7 @@ spec:
                     "y": 56
                 },
                 "id": 12,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1025,7 +1025,7 @@ spec:
                     "y": 56
                 },
                 "id": 13,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1084,7 +1084,7 @@ spec:
                     "y": 63
                 },
                 "id": 14,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1135,7 +1135,7 @@ spec:
                     "y": 63
                 },
                 "id": 15,
-                "interval": "1m",
+                "interval": "$interval",
                 "options": {
                     "legend": {
                         "asTable": true,
@@ -1366,10 +1366,77 @@ spec:
                     "hide": 0,
                     "label": "pod",
                     "name": "pod",
-                    "query": "label_values(kube_pod_info{job=\"kube-state-metrics\", cluster=\"$cluster\", namespace=\"$namespace\"}, pod)",
+                    "query": "query_result(count by (pod) (count_over_time(kube_pod_info{job=\"kube-state-metrics\", cluster=\"$cluster\", namespace=\"$namespace\"}[${__range_s}s])))",
                     "refresh": 2,
+                    "regex": "/pod=\"([^\"]+)\"/",
                     "sort": 1,
                     "type": "query"
+                },
+                {
+                    "auto": true,
+                    "auto_count": 300,
+                    "auto_min": "15s",
+                    "current": {
+                        "selected": false,
+                        "text": "auto",
+                        "value": "$__auto_interval_interval"
+                    },
+                    "label": "interval",
+                    "name": "interval",
+                    "options": [
+                        {
+                            "selected": true,
+                            "text": "auto",
+                            "value": "$__auto_interval_interval"
+                        },
+                        {
+                            "selected": false,
+                            "text": "15s",
+                            "value": "15s"
+                        },
+                        {
+                            "selected": false,
+                            "text": "30s",
+                            "value": "30s"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1m",
+                            "value": "1m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "5m",
+                            "value": "5m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "15m",
+                            "value": "15m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "30m",
+                            "value": "30m"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1h",
+                            "value": "1h"
+                        },
+                        {
+                            "selected": false,
+                            "text": "6h",
+                            "value": "6h"
+                        },
+                        {
+                            "selected": false,
+                            "text": "1d",
+                            "value": "1d"
+                        }
+                    ],
+                    "query": "15s,30s,1m,5m,15m,30m,1h,6h,1d",
+                    "type": "interval"
                 }
             ]
         },
