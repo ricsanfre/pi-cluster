@@ -44,8 +44,10 @@ commands are `OPS-003`; this skill is the agent orchestration.
      the operator).
    - **control-plane / major** — `k3s_version`, `system-upgrade` plans, and majors: defer to a
      maintenance window.
-   Record the batch and gate in §10; flag ordering violations (two CRD-bearing operators in one
-   reconcile, a chart change without its CRD policy, a format-breaking major).
+   Write this assessment into §10 of `operational-status/<cluster>/cluster-status.md` **every run** —
+   the per-surface table and the blocked table with the current unblock verdict. Flag ordering
+   violations (two CRD-bearing operators in one reconcile, a chart change without its CRD policy, a
+   format-breaking major).
    **Assess the blocked PRs too:** for every `blocked` PR, determine the blocker (manual label,
    Renovate package rule, or a coordinated-version requirement such as moving a tool in both
    `.mise.toml` and the runner Dockerfile) and state whether it can be unblocked and the safe

@@ -116,8 +116,8 @@ Procedure:
    - control-plane / major: `k3s_version`, `system-upgrade` plans, majors — defer.
    Move merged PRs into their batch, add new ones, drop closed ones. Flag ordering violations. For
    every `blocked` PR, determine the blocker (manual label, Renovate package rule, or a
-   coordinated-version requirement) and record whether it can be unblocked. Do not merge or unblock
-   anything here.
+   coordinated-version requirement) and record **in §10 of the rolling status file** whether it can
+   be unblocked and what the current condition is. Do not merge or unblock anything here.
 7. Update the rolling status in place: snapshot, timeline, closed table, open items, watch list,
    suggested moves and the backlog plan. There is no dated file per day; historical incident narratives
    go under `operational-status/<cluster>/incidents/`.

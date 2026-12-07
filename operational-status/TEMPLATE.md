@@ -128,6 +128,9 @@ later sweep, and **§3 is not "re-checked"** — it is history, reopened only by
 the PRs deliberately parked or blocked, and the invariants the ordering protects. Keep the Status column
 current — it is how a later session knows what is left without re-reading every PR.>
 
+**Refresh this section on every healthcheck:** re-run the per-PR surface classification and each
+blocked PR's "Unblock when" check, then rewrite the tables below. A stale backlog is worse than none.
+
 **Classify every open PR by the runtime surface it changes** — read the files; for
 `ansible/vars/picluster.yml` map the version variable to its consumer — not by title or Renovate label:
 
