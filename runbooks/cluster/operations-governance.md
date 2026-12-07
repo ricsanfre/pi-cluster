@@ -103,10 +103,21 @@ Procedure:
    - Evidence still reproduces -> update the value and timestamp.
    - Evidence is worse -> re-prioritise and add the next step.
 5. Add new findings from the sweep as open items with evidence and a proposed next step.
-6. Review the dependency PRs pending merge (`gh pr list --state open`) and reconcile the backlog plan:
-   a PR merged since the last handover moves its batch row, a new PR joins a batch, a closed one is
-   dropped. Flag anything that breaks the ordering — two CRD-bearing operators in one reconcile, a
-   chart without its Ansible bootstrap pin, or a format-breaking major. Do not merge anything here.
+6. Assess the open dependency PRs and reconcile the backlog plan (mandatory every run). Classify each
+   PR by the **runtime surface it changes** — read the files; for `ansible/vars/picluster.yml` map the
+   bumped version variable to its consumer — not by title or Renovate label:
+   - repo / runner-only: `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/requirements.yml`,
+     `ansible/pyproject.toml`, `.python-version`;
+   - external-service / host tooling: `vault_version`, `rustfs_server_version`, `rustfs_cli_version`,
+     `restic_version` in `ansible/vars/picluster.yml`, and `dev/external-services/compose.yaml`
+     (Ansible-applied; needs a controlled apply + verify + rollback, not a blind batch merge);
+   - in-cluster chart: `kubernetes/**` HelmRelease/CRD/image (Flux; CRD-bearing operators need
+     `upgrade.crds: CreateReplace`);
+   - control-plane / major: `k3s_version`, `system-upgrade` plans, majors — defer.
+   Move merged PRs into their batch, add new ones, drop closed ones. Flag ordering violations. For
+   every `blocked` PR, determine the blocker (manual label, Renovate package rule, or a
+   coordinated-version requirement) and record whether it can be unblocked. Do not merge or unblock
+   anything here.
 7. Update the rolling status in place: snapshot, timeline, closed table, open items, watch list,
    suggested moves and the backlog plan. There is no dated file per day; historical incident narratives
    go under `operational-status/<cluster>/incidents/`.
@@ -124,6 +135,15 @@ flux get helmreleases -A $CTX | awk 'NR==1 || $5!="True"'
 # sweep reports them as a problem.
 kubectl $CTX get pods -A --no-headers | awk '{split($3,a,"/"); if (a[1]!=a[2] || ($4!="Running" && $4!="Completed")) print}'
 kubectl $CTX get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -20
+
+# Open PRs — classify by runtime surface, never by title/label
+gh pr list --state open --json number,title,labels,files \
+  --jq '.[]|"#\(.number) [\([.labels[].name]|join(","))] \(.title)\n  \([.files[].path]|join(", "))"'
+# An "ansible" PR that bumps one of these is an external-service / node-backup change, not tooling:
+grep -nE '^(vault_version|rustfs_server_version|rustfs_cli_version|restic_version):' ansible/vars/picluster.yml
+# Blocked-PR provenance (manual label vs automation):
+gh api repos/ricsanfre/pi-cluster/issues/<n>/timeline \
+  --jq '.[]|select(.event=="labeled")|"\(.label.name) by \(.actor.login)"'
 
 # Metrics and alerts
 PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
