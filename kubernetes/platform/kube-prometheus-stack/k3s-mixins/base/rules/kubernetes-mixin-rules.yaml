@@ -237,12 +237,12 @@ spec:
           !=
         kube_horizontalpodautoscaler_status_current_replicas{job="kube-state-metrics"})
           and
-        (kube_horizontalpodautoscaler_status_current_replicas{job="kube-state-metrics"}
-          >
+        (kube_horizontalpodautoscaler_status_desired_replicas{job="kube-state-metrics"}
+          >=
         kube_horizontalpodautoscaler_spec_min_replicas{job="kube-state-metrics"})
           and
-        (kube_horizontalpodautoscaler_status_current_replicas{job="kube-state-metrics"}
-          <
+        (kube_horizontalpodautoscaler_status_desired_replicas{job="kube-state-metrics"}
+          <=
         kube_horizontalpodautoscaler_spec_max_replicas{job="kube-state-metrics"})
           and
         changes(kube_horizontalpodautoscaler_status_current_replicas{job="kube-state-metrics"}[15m]) == 0
@@ -751,7 +751,7 @@ spec:
       annotations:
         description: '{{ $labels.node }} has active Condition {{ $labels.condition }}. This is caused by resource usage exceeding eviction thresholds.'
         runbook_url: https://github.com/kubernetes-sigs/kubernetes-mixin/tree/master/runbook.md#alert-name-kubenodepressure
-        summary: Node has as active Condition.
+        summary: Node has {{ $labels.condition }} as an active Condition.
       expr: |
         kube_node_status_condition{job="kube-state-metrics",condition=~"(MemoryPressure|DiskPressure|PIDPressure)",status="true"} == 1
         and on (cluster, node)
