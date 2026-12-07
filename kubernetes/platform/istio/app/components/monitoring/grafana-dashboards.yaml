@@ -27,7 +27,7 @@ spec:
       dashboards: grafana
   grafanaCom:
     id: 7639
-    revision: 347
+    revision: 350
   datasources:
     - inputName: DS_PROMETHEUS
       datasourceName: Prometheus
