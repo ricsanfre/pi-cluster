@@ -1,0 +1,68 @@
+---
+# zram swap for the 4 GB control-plane nodes only.
+#
+# The host-level `k3s server` process (etcd + apiserver + kubelet) is the
+# memory/IO consumer that freezes these nodes under a reconcile burst. A
+# compressed RAM-backed swap device absorbs that burst in RAM instead of
+# stalling on the shared DRAM-less A400 + ASM105x USB path.
+#
+# Kubernetes semantics are unchanged: the kubelet already runs with
+# failSwapOn=false and memorySwap unset (default swapBehavior=NoSwap), so
+# containers never use swap; only host processes can.
+#
+# Scoped to k3s_master (node2/node3/node4); workers are not touched.
+- name: Configure zram swap on control-plane nodes
+  when: "'k3s_master' in group_names"
+  block:
+    - name: Install systemd-zram-generator
+      ansible.builtin.apt:
+        name: systemd-zram-generator
+        state: present
+        update_cache: true
+
+    - name: Configure zram0 (ram/2, zstd)
+      ansible.builtin.copy:
+        dest: /etc/systemd/zram-generator.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (k3s/prereq: zram). Control-plane nodes only.
+          [zram0]
+          zram-size = ram / 2
+          compression-algorithm = zstd
+
+    - name: Reload systemd to instantiate the zram generator units
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Reset any failed zram units from a previous attempt
+      ansible.builtin.command: systemctl reset-failed dev-zram0.swap systemd-zram-setup@zram0.service
+      changed_when: false
+      failed_when: false
+
+    - name: Start zram0 swap
+      ansible.builtin.systemd:
+        name: dev-zram0.swap
+        state: started
+
+    - name: Read active swap devices
+      ansible.builtin.command: swapon --show=NAME --noheadings
+      register: zram_swapon
+      changed_when: false
+
+    - name: Assert zram0 is active as swap
+      ansible.builtin.assert:
+        that:
+          - "'/dev/zram0' in zram_swapon.stdout"
+        fail_msg: "/dev/zram0 is not active as swap after setup"
+
+    - name: Tune VM for fast compressed swap (control-plane only)
+      ansible.posix.sysctl:
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
+        state: present
+        reload: true
+      loop:
+        - { name: vm.swappiness, value: "150" }
+        - { name: vm.page-cluster, value: "0" }

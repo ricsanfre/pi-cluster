@@ -117,6 +117,9 @@ external-setup: ## Configure external services host prerequisites
 nodes-setup: ## Configure node prerequisites
 	$(RUNNER) ansible-playbook setup_picluster.yml --tags "node"
 
+zram-setup: ## Configure zram swap on control-plane nodes (cp only)
+	$(RUNNER) ansible-playbook zram_setup.yml
+
 dns-setup: ## Configure authoritative DNS
 	$(RUNNER) ansible-playbook configure_dns_authoritative.yml
 

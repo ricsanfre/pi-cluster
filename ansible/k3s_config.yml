@@ -43,6 +43,31 @@
       register: k3s_config_render
       notify: Restart K3s
 
+    # Install-proof location: the k3s installer only writes k3s.service and
+    # k3s.service.env, never the .d/ drop-in directory.
+    - name: Ensure k3s systemd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/k3s.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Render Go runtime tuning drop-in (GOGC/GOMEMLIMIT)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/k3s.service.d/10-gogc.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/k3s_config.yml). Tunes the Go runtime of
+          # the control-plane process; etcd + apiserver + kubelet share one process.
+          [Service]
+          Environment="GOGC=75"
+          Environment="GOMEMLIMIT=2400MiB"
+      register: k3s_gogc_dropin
+      notify: Restart K3s
+
     # Run the restart now rather than at the end of the play, so that each server
     # is confirmed healthy before `serial` moves on to the next one. With no
     # change notified this is a no-op and K3s is left alone.
@@ -55,7 +80,7 @@
         port: 6443
         delay: 5
         timeout: 180
-      when: k3s_config_render is changed
+      when: k3s_config_render is changed or k3s_gogc_dropin is changed
 
     - name: Wait for the API server to report ready
       ansible.builtin.command:
@@ -65,10 +90,11 @@
       retries: 30
       delay: 5
       changed_when: false
-      when: k3s_config_render is changed
+      when: k3s_config_render is changed or k3s_gogc_dropin is changed
 
   handlers:
     - name: Restart K3s
       ansible.builtin.systemd:
         name: k3s
         state: restarted
+        daemon_reload: true
