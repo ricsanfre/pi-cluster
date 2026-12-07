@@ -101,8 +101,6 @@ compactor:
   extraArgs:
     - '-config.expand-env=true'
   extraEnv:
-    - name: GOMEMLIMIT
-      value: "400MiB"
     - name: S3_ACCESS_KEY_ID
       valueFrom:
         secretKeyRef:
@@ -113,14 +111,6 @@ compactor:
         secretKeyRef:
           name: tempo-s3-secret
           key: S3_SECRET_ACCESS_KEY
-  # Bound a single compaction job: the chart defaults (100 GiB / 6M objects)
-  # let one job grow past the 512Mi limit. The OOM is driven by the largest
-  # trace (vParquet4 row expansion), so GOMEMLIMIT does the heavy lifting;
-  # these keep the job small enough to finish.
-  config:
-    compaction:
-      max_block_bytes: 1073741824
-      max_compaction_objects: 1000000
   resources:
     requests:
       cpu: 25m
@@ -213,9 +203,6 @@ metricsGenerator:
 # Activate the local-blocks processor for all tenants.
 overrides:
   defaults:
-    # Reject pathological traces at ingestion instead of expanding them in the
-    # compactor (vParquet4 row expansion is proportional to the largest trace).
-    max_bytes_per_trace: 5000000
     metrics_generator:
       processors:
         - local-blocks
