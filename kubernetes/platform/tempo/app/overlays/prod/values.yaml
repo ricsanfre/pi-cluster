@@ -101,6 +101,8 @@ compactor:
   extraArgs:
     - '-config.expand-env=true'
   extraEnv:
+    - name: GOMEMLIMIT
+      value: "400MiB"
     - name: S3_ACCESS_KEY_ID
       valueFrom:
         secretKeyRef:
@@ -111,6 +113,13 @@ compactor:
         secretKeyRef:
           name: tempo-s3-secret
           key: S3_SECRET_ACCESS_KEY
+  # Bound a single compaction job. The OOM is driven by the largest trace
+  # (vParquet4 row expansion), so GOMEMLIMIT does the heavy lifting; these
+  # keep the job small enough to finish.
+  config:
+    compaction:
+      max_block_bytes: 1073741824
+      max_compaction_objects: 1000000
   resources:
     requests:
       cpu: 25m
