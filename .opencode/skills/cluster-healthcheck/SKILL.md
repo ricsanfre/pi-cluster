@@ -26,16 +26,33 @@ commands are `OPS-003`; this skill is the agent orchestration.
    - SSO: Keycloak OIDC discovery and the Grafana login form for `client_id=grafana`;
    - data services: CNPG, MongoDB, Valkey, Kafka;
    - storage/gateway/TLS/DNS: PVCs, Longhorn volumes, certificates, ExternalSecrets.
-4. **Check dependency PRs pending merge.** `gh pr list --state open --json number,title,files` —
-   nothing is merged, closed, rebased or reviewed here; the queue is only reported. For each PR record
-   its blast radius (values-only, image-only, CRD-bearing operator, Ansible bootstrap pin, external
-   services) and reconcile §10 of the status file:
-   - merged since the last handover -> move the batch row to its new status and record what was verified;
-   - new -> assign it to a batch;
-   - closed/autoclosed -> drop it.
-   Flag any PR that breaks an ordering rule: two CRD-bearing operators in one reconcile, a chart
-   without its Ansible bootstrap pin, a format-breaking major (ES, MongoDB, schema-registry), or a
-   parked major that has drifted into a batch.
+4. **Assess the open dependency PRs every run (mandatory).** `gh pr list --state open --json
+   number,title,labels,files`. Classify each PR by the **runtime surface it changes**, never by its
+   title or Renovate label. Read the file paths; for `ansible/vars/picluster.yml` map the bumped
+   version variable to the consumer:
+   - **repo / runner-only** — `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/pyproject.toml`,
+     `ansible/requirements.yml`, `.python-version`: no effect until the runner is rebuilt or Ansible
+     is re-run.
+   - **external-service / host tooling** — `vault_version`, `rustfs_server_version`,
+     `rustfs_cli_version`, `restic_version` in `ansible/vars/picluster.yml`, and
+     `dev/external-services/compose.yaml`: these change the external Vault/RustFS binaries and the
+     node backup jobs. Applied by Ansible (`make external-services`, `make configure-os-backup`),
+     **not** Flux; each needs its own window with verification and rollback. A PR under `ansible/` is
+     not automatically "just Ansible" — check which variable it bumps.
+   - **in-cluster chart** — `kubernetes/**` HelmRelease / CRD / image: rolled by Flux. For CRD-bearing
+     operators set `upgrade.crds: CreateReplace` (Helm's default `Skip` leaves CRDs stale and can wedge
+     the operator).
+   - **control-plane / major** — `k3s_version`, `system-upgrade` plans, and majors: defer to a
+     maintenance window.
+   Write this assessment into §10 of `operational-status/<cluster>/cluster-status.md` **every run** —
+   the per-surface table and the blocked table with the current unblock verdict. Flag ordering
+   violations (two CRD-bearing operators in one reconcile, a chart change without its CRD policy, a
+   format-breaking major).
+   **Assess the blocked PRs too:** for every `blocked` PR, determine the blocker (manual label,
+   Renovate package rule, or a coordinated-version requirement such as moving a tool in both
+   `.mise.toml` and the runner Dockerfile) and state whether it can be unblocked and the safe
+   batch/order. Never merge or unblock anything here — report the assessment and wait for an explicit
+   request.
 5. **Reconcile the issue list.** For every open item, re-run its proof:
    - resolved -> move it to Closed with the evidence (PR/commit/command);
    - unchanged -> update the value and timestamp;
@@ -55,4 +72,6 @@ commands are `OPS-003`; this skill is the agent orchestration.
 - Never commit the status file or `incidents/`, and never copy secret values into them.
 - A healthcheck never merges, closes or rebases a pull request. It reports what is pending, which batch
   it belongs to, and why; merging is a separate, explicitly requested action.
+- A run that only reports "N PRs pending" is **incomplete**: the per-PR runtime-surface classification
+  and the blocked-PR assessment (step 4) are required on every run.
 - If the procedure changes, update `OPS-003` and this skill together.

@@ -128,6 +128,21 @@ later sweep, and **§3 is not "re-checked"** — it is history, reopened only by
 the PRs deliberately parked or blocked, and the invariants the ordering protects. Keep the Status column
 current — it is how a later session knows what is left without re-reading every PR.>
 
+**Refresh this section on every healthcheck:** re-run the per-PR surface classification and each
+blocked PR's "Unblock when" check, then rewrite the tables below. A stale backlog is worse than none.
+
+**Classify every open PR by the runtime surface it changes** — read the files; for
+`ansible/vars/picluster.yml` map the version variable to its consumer — not by title or Renovate label:
+
+- **repo / runner-only** — `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/requirements.yml`,
+  `ansible/pyproject.toml`, `.python-version`: no effect until the runner is rebuilt / Ansible re-run.
+- **external-service / host tooling** — `vault_version`, `rustfs_server_version`, `rustfs_cli_version`,
+  `restic_version`, and `dev/external-services/compose.yaml`: Ansible-applied to the external
+  Vault/RustFS or the node backup jobs; own window, verify + rollback.
+- **in-cluster chart** — `kubernetes/**` HelmRelease/CRD/image (Flux); CRD-bearing operators need
+  `upgrade.crds: CreateReplace`.
+- **control-plane / major** — `k3s_version`, `system-upgrade`, majors: defer.
+
 **Ordering rules** (state them once; they are why the batches look the way they do):
 
 1. <rule — e.g. one CRD-bearing operator per reconcile>
@@ -151,9 +166,15 @@ rollback is a revert of that merge commit.
 
 ### C — blocked
 
-| PR | Change | Blocker |
-| --- | --- | --- |
-| <#id> | <change> | <why it cannot move yet> |
+| PR | Change | Blocker | Can unblock? | Action |
+| --- | --- | --- | --- | --- |
+| <#id> | <change> | <why it cannot move yet> | <yes/no + what is needed> | <park / coordinate / manual> |
+
+### D — external-service / host tooling (own window, Ansible-applied)
+
+| PR | Change | Verify | Rollback | Status |
+| --- | --- | --- | --- | --- |
+| <#id> | <vault_version / restic / rustfs_cli bump> | <vault status unsealed / backup run / rustfs health> | <previous version> | open, do not batch |
 
 ### Invariants this plan protects
 
