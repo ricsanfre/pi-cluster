@@ -62,6 +62,12 @@
 - name: Disable swap memory
   ansible.builtin.include_tasks: disable_swap.yml
 
+# zram swap on the 4 GB control-plane nodes only.
+- name: Configure zram swap on control-plane nodes
+  ansible.builtin.include_tasks: zram.yml
+  when: "'k3s_master' in group_names"
+  tags: [zram]
+
 # Enable cgroups RaspberryPi
 - name: Enable cgroup via boot commandline if not already enabled for Ubuntu on a Raspberry Pi
   ansible.builtin.lineinfile:

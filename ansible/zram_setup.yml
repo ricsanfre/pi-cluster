@@ -1,0 +1,14 @@
+---
+# Apply only the zram tasks from the k3s prereq role to the control-plane
+# nodes, without touching the k3s install path. Used for the live rollout;
+# a normal `make k3s-install` also applies them (gated to k3s_master).
+- name: Configure zram swap on control-plane nodes
+  hosts: k3s_master
+  gather_facts: true
+  become: true
+
+  tasks:
+    - name: "Configure zram (k3s/prereq: zram)"
+      ansible.builtin.include_role:
+        name: k3s/prereq
+        tasks_from: zram

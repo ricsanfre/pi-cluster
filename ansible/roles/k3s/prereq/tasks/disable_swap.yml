@@ -1,8 +1,29 @@
 ---
 
-- name: System Configuration (2) | Disable swap at runtime
+# Control-plane nodes keep the compressed zram swap configured by zram.yml, but
+# any disk-backed swap is still disabled.
+- name: System Configuration (2) | Disable non-zram swap at runtime (control plane)
+  ansible.builtin.shell: |
+    for d in $(swapon --show=NAME --noheadings 2>/dev/null); do
+      case "$d" in
+        /dev/zram*) ;;
+        *) swapoff "$d" ;;
+      esac
+    done
+  args:
+    executable: /bin/bash
+  when:
+    - (ansible_facts["swaptotal_mb"] | default(0)) > 0
+    - "'k3s_master' in group_names"
+  changed_when: false
+
+# Workers keep the historical behaviour: all swap disabled (they never get zram).
+- name: System Configuration (2) | Disable swap at runtime (workers)
   ansible.builtin.command: swapoff -a
-  when: (ansible_facts["swaptotal_mb"] | default(0)) > 0
+  when:
+    - (ansible_facts["swaptotal_mb"] | default(0)) > 0
+    - "'k3s_master' not in group_names"
+  changed_when: false
 - name: System Configuration (2) | Disable swap at boot
   ansible.posix.mount:
     name: "{{ item }}"
