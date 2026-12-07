@@ -33,12 +33,15 @@ commands are `OPS-003`; this skill is the agent orchestration.
    - **repo / runner-only** — `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/pyproject.toml`,
      `ansible/requirements.yml`, `.python-version`: no effect until the runner is rebuilt or Ansible
      is re-run.
-   - **external-service / host tooling** — `vault_version`, `rustfs_server_version`,
-     `rustfs_cli_version`, `restic_version` in `ansible/vars/picluster.yml`, and
-     `dev/external-services/compose.yaml`: these change the external Vault/RustFS binaries and the
-     node backup jobs. Applied by Ansible (`make external-services`, `make configure-os-backup`),
-     **not** Flux; each needs its own window with verification and rollback. A PR under `ansible/` is
-     not automatically "just Ansible" — check which variable it bumps.
+   - **external-service server / node tooling** — `vault_version`, `rustfs_server_version`,
+     `restic_version` in `ansible/vars/picluster.yml`, and `dev/external-services/compose.yaml`:
+     these stop and restart the external Vault/RustFS service or change the node backup agent.
+     Applied by Ansible (`make external-services`, `make configure-os-backup`), **not** Flux; each
+     needs its own window with verification and rollback. A PR under `ansible/` is not automatically
+     "just Ansible" — check which variable it bumps.
+   - **client-only tooling** — `rustfs_cli_version`: the `ricsanfre.rustfs` role installs the
+     `rustfs-cli` binary (`install_client.yml`) and leaves `rustfs.service` untouched when
+     `rustfs_server_version` is unchanged. No service interruption: assert the CLI version, no window.
    - **in-cluster chart** — `kubernetes/**` HelmRelease / CRD / image: rolled by Flux. For CRD-bearing
      operators set `upgrade.crds: CreateReplace` (Helm's default `Skip` leaves CRDs stale and can wedge
      the operator).

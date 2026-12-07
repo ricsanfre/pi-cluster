@@ -108,9 +108,15 @@ Procedure:
    bumped version variable to its consumer — not by title or Renovate label:
    - repo / runner-only: `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/requirements.yml`,
      `ansible/pyproject.toml`, `.python-version`;
-   - external-service / host tooling: `vault_version`, `rustfs_server_version`, `rustfs_cli_version`,
+   - external-service **server** / node tooling: `vault_version`, `rustfs_server_version`,
      `restic_version` in `ansible/vars/picluster.yml`, and `dev/external-services/compose.yaml`
-     (Ansible-applied; needs a controlled apply + verify + rollback, not a blind batch merge);
+     (Ansible-applied; stops and restarts the external Vault/RustFS service or changes the node backup
+     agent, so it needs its own window: snapshot/backup -> apply -> verify -> rollback, not a blind
+     batch merge);
+   - **client-only** tooling: `rustfs_cli_version`, installed by the `ricsanfre.rustfs` role through
+     `install_client.yml`. It replaces the `rustfs-cli` binary only; `install_server` sees the same
+     `rustfs_server_version` and does not restart `rustfs.service`, so there is no service interruption
+     — apply it with `make deploy-rustfs` and assert the CLI version, no maintenance window;
    - in-cluster chart: `kubernetes/**` HelmRelease/CRD/image (Flux; CRD-bearing operators need
      `upgrade.crds: CreateReplace`);
    - control-plane / major: `k3s_version`, `system-upgrade` plans, majors — defer.
@@ -139,7 +145,7 @@ kubectl $CTX get events -A --field-selector type=Warning --sort-by=.lastTimestam
 # Open PRs — classify by runtime surface, never by title/label
 gh pr list --state open --json number,title,labels,files \
   --jq '.[]|"#\(.number) [\([.labels[].name]|join(","))] \(.title)\n  \([.files[].path]|join(", "))"'
-# An "ansible" PR that bumps one of these is an external-service / node-backup change, not tooling:
+# Map each pin to its consumer: server binaries restart the service, rustfs_cli_version is client-only
 grep -nE '^(vault_version|rustfs_server_version|rustfs_cli_version|restic_version):' ansible/vars/picluster.yml
 # Blocked-PR provenance (manual label vs automation):
 gh api repos/ricsanfre/pi-cluster/issues/<n>/timeline \
