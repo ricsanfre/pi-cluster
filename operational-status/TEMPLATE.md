@@ -136,9 +136,11 @@ blocked PR's "Unblock when" check, then rewrite the tables below. A stale backlo
 
 - **repo / runner-only** — `.mise.toml`, `ansible-runner/Dockerfile`, `ansible/requirements.yml`,
   `ansible/pyproject.toml`, `.python-version`: no effect until the runner is rebuilt / Ansible re-run.
-- **external-service / host tooling** — `vault_version`, `rustfs_server_version`, `rustfs_cli_version`,
+- **external-service server / node tooling** — `vault_version`, `rustfs_server_version`,
   `restic_version`, and `dev/external-services/compose.yaml`: Ansible-applied to the external
-  Vault/RustFS or the node backup jobs; own window, verify + rollback.
+  Vault/RustFS service or the node backup jobs; own window, verify + rollback.
+- **client-only tooling** — `rustfs_cli_version`: replaces the `rustfs-cli` binary via the role's
+  `install_client.yml`; `rustfs.service` is untouched, so no window — assert the version.
 - **in-cluster chart** — `kubernetes/**` HelmRelease/CRD/image (Flux); CRD-bearing operators need
   `upgrade.crds: CreateReplace`.
 - **control-plane / major** — `k3s_version`, `system-upgrade`, majors: defer.

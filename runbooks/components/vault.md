@@ -292,8 +292,15 @@ make deploy-vault
 ```
 
 The role detects the version mismatch, downloads the zip from `releases.hashicorp.com` with
-SHA256SUMS verification, copies the binary, restarts the unit, then (same play) the Terraform stage
-re-applies Vault configuration.
+SHA256SUMS verification, copies the binary and restarts the unit through its `Restart vault` handler.
+It then installs and starts `vault-unseal.service`, which waits for the API and unseals from
+`/etc/vault/unseal.json`.
+
+It does **not** re-apply the Terraform configuration. `deploy_vault.yml` has no Terraform play, and the
+role's `Run configuration tasks` step is gated on `vault_kv_secrets is defined`, so it is skipped on an
+upgrade. The in-cluster `Terraform` CRs (`flux-system/config-elastic` and
+`flux-system/config-keycloak`) re-plan on their own 30 min interval and normally stay `Ready` across
+the short restart — check them, but do not expect the playbook to have run them.
 
 4. Watch the unseal happen. The service waits for the API, then unseals from `/etc/vault/unseal.json`:
 
@@ -308,9 +315,10 @@ Verify:
 - The `vault-unseal` journal shows `Vault unsealed`. It is a `oneshot` unit (`RemainAfterExit=false`), so
   `systemctl is-active vault-unseal` reading `inactive` afterwards is expected — check `is-enabled`, which
   must stay `enabled`, not `is-active`.
-- All ExternalSecrets are `SecretSynced` again (54/54 at the time of writing).
+- All ExternalSecrets are `SecretSynced` again (55/55 at the time of writing).
 - `kubectl --context picluster-prod -n flux-system get terraforms` — `config-elastic` and
-  `config-keycloak` return to `Ready` and plan without drift.
+  `config-keycloak` stay `Ready` (the playbook does not run them); confirm their next reconcile
+  reports no drift.
 - Grafana SSO and the five OIDC consoles still answer `302` (the gateway resolves the issuer from Vault).
 
 Rollback:
