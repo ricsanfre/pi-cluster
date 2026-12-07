@@ -26,6 +26,10 @@ spec:
     remediation:
       retries: 3
   upgrade:
+    # TEMPORARY: the ingester rollout is marked Failed mid-start and kstatus
+    # aborts the upgrade before the 5m timeout. Drop this once the rollout
+    # has been captured and fixed.
+    disableWait: true
     cleanupOnFail: true
     remediation:
       strategy: rollback
