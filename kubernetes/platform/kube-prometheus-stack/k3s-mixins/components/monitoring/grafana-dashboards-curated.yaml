@@ -10,7 +10,7 @@ spec:
       dashboards: grafana
   grafanaCom:
     id: 15761
-    revision: 21
+    revision: 22
 ---
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
