@@ -26,7 +26,7 @@ If no runbook covers the situation, start from a triage runbook (`GITOPS-002`, `
 | Nodes and Capacity | [`cluster/nodes-capacity.md`](cluster/nodes-capacity.md) | `CLUSTER-010` … `CLUSTER-012`, `CLUSTER-014` … `CLUSTER-017` (backlog: `CLUSTER-013`) |
 | GitOps and Release Operations | [`cluster/gitops-release.md`](cluster/gitops-release.md) | `GITOPS-001` … `GITOPS-007` |
 | Security and Access | [`cluster/security-access.md`](cluster/security-access.md) | `SEC-001` … `SEC-003` (backlog: `SEC-004`, `SEC-005`) |
-| Upgrades and Change Management | [`cluster/change-management.md`](cluster/change-management.md) | `CHANGE-001`, `CHANGE-002` (backlog: `CHANGE-003`, `CHANGE-004`) |
+| Upgrades and Change Management | [`cluster/change-management.md`](cluster/change-management.md) | `CHANGE-001` … `CHANGE-003` (backlog: `CHANGE-004`) |
 | Backup and Compliance | [`cluster/backup-compliance.md`](cluster/backup-compliance.md) | `BACKUP-001` … `BACKUP-004` (backlog: `AUDIT-001`) |
 | Operations and Governance | [`cluster/operations-governance.md`](cluster/operations-governance.md) | `OPS-001` … `OPS-003` (backlog: `OPS-004`) |
 
@@ -129,7 +129,7 @@ References:
 
 - [`CHANGE-001` Pre-Change Go/No-Go Checklist](cluster/change-management.md#runbook-change-001)
 - [`CHANGE-002` Post-Change Validation Checklist](cluster/change-management.md#runbook-change-002)
-- `CHANGE-003` Platform Upgrade Orchestration and Rollback
+- [`CHANGE-003` K3s Version Upgrade (System Upgrade Controller)](cluster/change-management.md#runbook-change-003)
 - `CHANGE-004` Planned Maintenance Communications Checklist
 
 #### Backup and Compliance
