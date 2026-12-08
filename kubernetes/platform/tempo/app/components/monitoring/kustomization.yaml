@@ -5,7 +5,7 @@
 #
 # Dashboards are generated from a pinned Tempo release, never hand-copied:
 #
-#   build/src/pin.env        TEMPO_VERSION (Renovate-tracked, must equal the chart appVersion)
+#   build/src/pin.env        TEMPO_VERSION (Renovate-tracked, must equal the deployed image tag)
 #   build/src/generate.sh    clones the tag, builds the mixin with upstream's own Makefile, and
 #                            applies this repository's three local modifications
 #   make -C build tempo-mixins        regenerate ../dashboards and ../rules
