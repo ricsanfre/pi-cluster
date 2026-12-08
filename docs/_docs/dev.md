@@ -2,7 +2,7 @@
 title: Kubernetes development environment
 permalink: /docs/dev/
 description: How to configure a development environment for the Pi Cluster using K3D, with a manual walkthrough and an automated base + profiles workflow.
-last_modified_at: "06-12-2026"
+last_modified_at: "08-12-2026"
 
 ---
 
@@ -285,7 +285,7 @@ kubectl --context k3d-picluster -n cert-manager get secret dev-root-ca \
 {{site.data.alerts.important}}
 Every consumer needs an explicit CA reference: a trust anchor is not a setting.
 Velero reads `configuration.backupStorageLocation[].config.caCert`, CNPG reads
-`spec.backup.barmanObjectStore.endpointCA`, and External Secrets reads
+`ObjectStore.spec.configuration.endpointCA` (through the Barman plugin), and External Secrets reads
 `caProvider`. The dev `vault-backend` ClusterSecretStore uses the seeded
 `vault-ca` Secret; Velero and CNPG are not wired in dev yet — their `rustfs-ca`
 Secret is seeded and waiting for those fields.

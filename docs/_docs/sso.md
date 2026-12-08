@@ -2,7 +2,7 @@
 title: Identity Access Management with Keycloak
 permalink: /docs/sso/
 description: How to configure Identity Access Management (IAM) based on Keycloak for our Pi Kubernetes cluster. IAM provides centralized authentication and Single-Sign On (SSO) capabilities for the applications running in the cluster. Keycloak is an open-source Identity Access Management solution, providing centralized authentication and authorization services based on standard protocols and provides support for OpenID Connect, OAuth 2.0, and SAML.
-last_modified_at: "27-03-2026"
+last_modified_at: "08-12-2026"
 ---
 
 Centralized authentication and Single-Sign On can be implemented using [Keycloak](https://www.keycloak.org/).
@@ -107,30 +107,56 @@ Using CloudNative-PG a, keycload database cluster can be created. See details on
         owner: keycloak
         secret:
           name: keycloak-db-secret
-    # Backup to external Minio (Optional)
-    backup:
-      barmanObjectStore:
-        data:
-          compression: bzip2
-        wal:
-          compression: bzip2
-          maxParallel: 8
-        destinationPath: s3://k3s-barman/keycloak-db
-        endpointURL: https://${S3_BACKUP_SERVER}:9091
-        s3Credentials:
-          accessKeyId:
-            name: keycloak-s3-secret
-            key: AWS_ACCESS_KEY_ID
-          secretAccessKey:
-            name: keycloak-s3-secret
-            key: AWS_SECRET_ACCESS_KEY
-      retentionPolicy: "30d"
+    # Backup through the Barman Cloud plugin (optional). The ObjectStore with
+    # the destination and credentials is created separately.
+    plugins:
+      - name: barman-cloud.cloudnative-pg.io
+        isWALArchiver: true
+        parameters:
+          barmanObjectName: keycloak-db
   ```
 
   {{site.data.alerts.note}}
   Substitute variables (`${var}`) in the above yaml file before deploying helm chart.
   -   Replace `${S3_BACKUP_SERVER}` by  FQDN of the Minio Backup server to be used. For example: `s3.mydomain.com`
   {{site.data.alerts.end}}
+
+  The referenced `ObjectStore` holds the destination and credentials. The in-tree
+  `spec.backup.barmanObjectStore` is deprecated and removed in CloudNativePG 1.32; the plugin also runs a
+  sidecar (restartable init container) sized through `instanceSidecarConfiguration`:
+
+  ```yaml
+  apiVersion: barmancloud.cnpg.io/v1
+  kind: ObjectStore
+  metadata:
+    name: keycloak-db
+    namespace: keycloak
+  spec:
+    retentionPolicy: "30d"
+    configuration:
+      destinationPath: s3://k3s-barman/keycloak-db
+      endpointURL: https://${S3_BACKUP_SERVER}:9091
+      s3Credentials:
+        accessKeyId:
+          name: keycloak-s3-secret
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: keycloak-s3-secret
+          key: AWS_SECRET_ACCESS_KEY
+      data:
+        compression: bzip2
+      wal:
+        compression: bzip2
+        maxParallel: 8
+    instanceSidecarConfiguration:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+  ```
 
 #### Keycloak Operator Installation
 
