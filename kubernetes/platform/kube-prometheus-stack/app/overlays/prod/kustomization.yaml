@@ -13,6 +13,7 @@ components:
   - ../../components/flux-monitoring
   - ../../components/open-telemetry-receiver
   - ../../components/rpi-power
+  - ../../components/spegel
   - ../../components/cp-flight-recorder
   - ../../components/alerting
 

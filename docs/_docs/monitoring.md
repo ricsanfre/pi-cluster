@@ -1357,8 +1357,35 @@ Spegel metrics are automatically recollected from kubelet metrics port. All K3s 
 Spegel does not ship a Grafana dashboard any more. Upstream removed it from the Helm chart in
 v0.8.0, when the per-registry `spegel_advertised_*` metrics were consolidated into a single
 `spegel_advertised_keys` gauge and the existing panels became incompatible with the new metric
-set. The PiCluster repository therefore deploys no Spegel dashboard: the metrics described above
-are still exposed through the kubelet endpoint and can be charted directly.
+set. Upstream has stated it will not maintain a replacement, so PiCluster keeps its own dashboard
+inlined in the repository:
+`kubernetes/platform/kube-prometheus-stack/app/components/spegel/grafana-dashboard.yaml`.
+
+The dashboard targets the Spegel 0.8.x metric set, which requires a K3s release embedding upstream
+`spegel-org/spegel` v0.8.x. `v1.37.2+k3s1` still replaced it with the `k3s-io/spegel` fork at
+v0.7.2; `v1.37.3+k3s1` is the first adopted release that does not. Verify with the release
+`go.mod` (a `replace` directive means the fork is still in use) and with the live metric shape:
+
+```bash
+kubectl --context picluster-prod get --raw /api/v1/nodes/node2/proxy/metrics \
+  | grep -E 'spegel_advertised|spegel_mirror'
+```
+
+The metrics available on 0.8.x, all scraped from the kubelet endpoint with `job="kubelet"` and a
+`node` label but no `pod` label:
+
+| Metric | Type | Labels | Notes |
+| --- | --- | --- | --- |
+| `spegel_advertised_keys` | gauge | none | Image digests the node can serve. Replaces the per-registry `spegel_advertised_content_digests`, `_image_digests` and `_image_tags`, removed in 0.8.0. |
+| `spegel_mirror_requests_total` | counter | `registry`, `cache` | Peer-served pulls, `cache` being `hit` or `miss`. |
+| `spegel_mirror_last_success_timestamp_seconds` | gauge | none | Unix time of the last successful mirror, `0` if none since K3s started. |
+| `spegel_resolve_duration_seconds` | histogram | `router` | Peer resolution latency. |
+{: .table .border-dark }
+
+Because Spegel lives inside the K3s process, the labelled counters and the histogram only appear
+after the first observation following a K3s restart. Their panels are therefore expected to be
+empty (mirror rate, resolve latency) or to read zero (cache hit ratio) until the embedded registry
+serves a pull. That is not a scraping problem.
 
 Generic instructions for loading a dashboard from a provider URL are in
 ["PiCluster - Observability Visualization (Grafana): Automating installation of community dashboards"](/docs/grafana/#automating-installation-of-grafana-community-dashboards).
