@@ -2,7 +2,7 @@
 title: Databases
 permalink: /docs/databases/
 description: How to deploy databases in Kubernetes cluster. Leveraging cloud-native operators such as CloudNative-PG, MongoDB, and Valkey
-last_modified_at: "22-06-2026"
+last_modified_at: "08-12-2026"
 
 ---
 
@@ -1239,7 +1239,7 @@ Using the Valkey Operator, a Valkey cluster is created by applying a `ValkeyClus
 
 #### Minimal Valkey cluster
 
-The minimal spec requires only `shards` and `replicas`:
+The minimal spec requires only `shards` and `replicasPerShard`:
 
 ```yaml
 apiVersion: valkey.io/v1alpha1
@@ -1249,7 +1249,7 @@ metadata:
   namespace: databases
 spec:
   shards: 2
-  replicas: 1
+  replicasPerShard: 1
 ```
 
 This creates a 2-shard cluster with 1 replica per shard (4 pods total: 2 primaries + 2 replicas).
@@ -1266,7 +1266,7 @@ metadata:
   namespace: databases
 spec:
   shards: 1
-  replicas: 1
+  replicasPerShard: 1
   persistence:
     size: 1Gi
     storageClassName: longhorn
@@ -1280,29 +1280,32 @@ spec:
   config:
     maxmemory-policy: allkeys-lfu
     maxmemory: "128MB"
-  users:
-    - name: myapp
-      enabled: true
-      passwordSecret:
-        name: valkey-passwords
+  acl:
+    users:
+      - name: myapp
+        state: Enabled
+        password:
+          type: Secret
+          secret:
+            name: valkey-passwords
+            keys:
+              - MYAPP_VALKEY_PASSWORD
+        commands:
+          allow: ["@read", "@write", "@connection"]
+          deny: ["@admin", "@dangerous"]
         keys:
-          - MYAPP_VALKEY_PASSWORD
-      commands:
-        allow: ["@read", "@write", "@connection"]
-        deny: ["@admin", "@dangerous"]
-      keys:
-        readWrite: ["myapp:*"]
+          readWrite: ["myapp:*"]
 ```
 
 Where:
 
 - `spec.shards`: Number of independent data partitions (hash slots split across shards)
-- `spec.replicas`: Number of read-replica copies per shard (0 for no replication)
+- `spec.replicasPerShard`: Number of read-replica copies per shard (0 for no replication). The older `spec.replicas` is deprecated in valkey-operator 0.10.x and cannot be set together with `replicasPerShard`
 - `spec.persistence.size`: Size of the PVC allocated to each Valkey node
 - `spec.persistence.storageClassName`: Kubernetes StorageClass for PVCs (e.g., `longhorn`)
 - `spec.resources`: CPU and memory requests/limits applied to each pod
 - `spec.config`: Valkey server configuration directives passed to all nodes (see [Valkey configuration docs](https://valkey.io/topics/valkey.conf/))
-- `spec.users`: Per-user ACL rules distributed to every node via a mounted Secret
+- `spec.acl.users`: Per-user ACL rules distributed to every node via a mounted Secret. The older `spec.users` is deprecated in valkey-operator 0.10.x and cannot be set together with `acl.users`
 
 #### Multi-shard cluster with pod anti-affinity
 
@@ -1316,7 +1319,7 @@ metadata:
   namespace: databases
 spec:
   shards: 3
-  replicas: 1
+  replicasPerShard: 1
   persistence:
     size: 5Gi
     storageClassName: longhorn
@@ -1330,23 +1333,24 @@ spec:
   config:
     maxmemory-policy: allkeys-lru
     maxmemory: "1536MB"
-  affinity:
-    podAntiAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        - labelSelector:
-            matchExpressions:
-              - key: valkey.io/cluster
-                operator: In
-                values:
-                  - valkey-ha
-          topologyKey: kubernetes.io/hostname
-  topologySpreadConstraints:
-    - maxSkew: 1
-      topologyKey: topology.kubernetes.io/zone
-      whenUnsatisfiable: ScheduleAnyway
-      labelSelector:
-        matchLabels:
-          valkey.io/cluster: valkey-ha
+  scheduling:
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchExpressions:
+                - key: valkey.io/cluster
+                  operator: In
+                  values:
+                    - valkey-ha
+            topologyKey: kubernetes.io/hostname
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            valkey.io/cluster: valkey-ha
 ```
 
 
@@ -1370,30 +1374,34 @@ When `spec.persistence` is set, the operator manages a PersistentVolumeClaim for
 
 #### Users and ACLs
 
-Valkey Operator supports fine-grained ACL rules through the `spec.users` field. Each user definition includes:
+Valkey Operator supports fine-grained ACL rules through the `spec.acl.users` field. Each user definition includes:
 
 ```yaml
-users:
-  - name: myapp
-    enabled: true
-    passwordSecret:          # Reference to an existing Kubernetes Secret
-      name: valkey-passwords
+acl:
+  users:
+    - name: myapp
+      state: Enabled            # Enabled | Disabled
+      password:
+        type: Secret            # Secret | Any | Disabled
+        secret:                 # Reference to an existing Kubernetes Secret
+          name: valkey-passwords
+          keys:
+            - MYAPP_VALKEY_PASSWORD
+      commands:
+        allow: ["@read", "@write", "@connection"]
+        deny: ["@admin", "@dangerous"]
       keys:
-        - MYAPP_VALKEY_PASSWORD
-    commands:
-      allow: ["@read", "@write", "@connection"]
-      deny: ["@admin", "@dangerous"]
-    keys:
-      readWrite: ["myapp:*"]   # Key access patterns
-    channels:
-      readWrite: ["myapp:*"]   # Pub/sub channel patterns
-    permissions:
-      - "+@all"                # Low-level ACL permission strings
+        readWrite: ["myapp:*"]  # Key access patterns
+      channels:
+        patterns: ["myapp:*"]   # Pub/sub channel patterns
+      permissions: "+@all"      # Raw ACL permissions, appended as-is
 ```
 
 {{site.data.alerts.note}}
 
-Usernames starting with `_` are reserved for the operator's internal system users and cannot be used. The `passwordSecret` must be created **before** applying the `ValkeyCluster` resource.
+Usernames starting with `_` are reserved for the operator's internal system users and cannot be used. The password Secret must be created **before** applying the `ValkeyCluster` resource.
+
+The valkey-operator 0.10.x CRDs deprecate `spec.users`: migrate to `spec.acl.users` in a **single** update, replacing `enabled` with `state` and `passwordSecret` with `password.type`/`password.secret` — the CRD rejects a spec that sets both shapes.
 
 {{site.data.alerts.end}}
 
@@ -1436,11 +1444,12 @@ If not specified, the operator default image is used. See the [Valkey Docker Hub
 
 #### Pod disruption budget
 
-The operator creates a `PodDisruptionBudget` with `maxUnavailable: 1` by default. Set to `Disabled` to opt out:
+The operator creates a `PodDisruptionBudget` with `maxUnavailable: 1` by default. Set `mode: Disabled` to opt out:
 
 ```yaml
 spec:
-  podDisruptionBudget: Disabled
+  podDisruptionBudget:
+    mode: Disabled
 ```
 
 

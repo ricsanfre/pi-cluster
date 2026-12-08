@@ -9,7 +9,9 @@ metadata:
   namespace: databases
 spec:
   shards: 1
-  replicas: 1
+  # valkey-operator 0.10.x: spec.replicas is deprecated, use replicasPerShard.
+  # The CRD forbids setting both, so the migration must be a single update.
+  replicasPerShard: 1
   persistence:
     size: 1Gi
   resources:
@@ -22,15 +24,20 @@ spec:
   config:
     maxmemory-policy: allkeys-lfu
     maxmemory: "128MB"
-  users:
-    - name: cart-service
-      enabled: true
-      passwordSecret:
-        name: valkey-passwords
+  # valkey-operator 0.10.x: spec.users is deprecated; users live under spec.acl.users
+  # with `state` (was `enabled`) and password.{type,secret} (was passwordSecret).
+  acl:
+    users:
+      - name: cart-service
+        state: Enabled
+        password:
+          type: Secret
+          secret:
+            name: valkey-passwords
+            keys:
+              - CART_SERVICE_VALKEY_PASSWORD
+        commands:
+          allow: ["@read", "@write", "@connection"]
+          deny: ["@admin", "@dangerous"]
         keys:
-          - CART_SERVICE_VALKEY_PASSWORD
-      commands:
-        allow: ["@read", "@write", "@connection"]
-        deny: ["@admin", "@dangerous"]
-      keys:
-        readWrite: ["e-commerce:cart:*"]
+          readWrite: ["e-commerce:cart:*"]
