@@ -144,6 +144,11 @@ receivers:
       http: {endpoint: 127.0.0.1:4318}
 processors:
   memory_limiter: {check_interval: 1s, limit_mib: 96}
+  filter/rustfs_keep:            # allowlist — see "Metric allowlist and volume" below
+    metrics:
+      include:
+        match_type: strict
+        metric_names: [...]
   batch: {}
 extensions:
   file_storage:
@@ -162,9 +167,84 @@ service:
   pipelines:
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, filter/rustfs_keep, batch]
       exporters: [otlphttp]
 ```
+
+### Metric allowlist and volume
+
+RustFS 1.0.7 exports **564 metric names = ~2 215 time series per instance** (histogram buckets and
+bounded enum labels: `path`, `outcome`, `stage`, `count_mode`). Roughly 96 % of that is per-request /
+per-stage instrumentation plus allocator and ILM detail that no rule or dashboard needs — the four
+largest groups alone are `io_get_*` 614 series, `s3_list_*` 239, `internal_stage_*` 180 and
+`http_server_*` 113. The relay therefore **drops everything except an explicit allowlist** before the
+queue, with three benefits:
+
+- Prometheus ingestion is ~67 series instead of ~2 215 (+0.02 % of the current ~439 k head series
+  instead of +0.5 %);
+- the outage queue shrinks from ~4 MB to ~100 KB per 10 min, extending the replay window;
+- no request-level detail leaves node1.
+
+The trade-off is that a new panel needs a Git change to the allowlist. The inventory is cheap to repeat:
+run a second `otelcol-contrib` with the `debug` exporter and list the names.
+
+```yaml
+filter/rustfs_keep:
+  metrics:
+    include:
+      match_type: strict
+      metric_names:
+        # readiness / lifecycle
+        - rustfs_runtime_readiness_ready
+        - rustfs_start_total
+        - rustfs_process_cpu_percent
+        - rustfs_process_memory_bytes
+        - rustfs_process_uptime_seconds
+        # scanner
+        - rustfs_scanner_runtime_active
+        - rustfs_scanner_cycles_total
+        - rustfs_scanner_completed_cycles
+        - rustfs_scanner_failed_cycles_total
+        - rustfs_scanner_partial_cycles_total
+        - rustfs_scanner_last_cycle_result
+        - rustfs_scanner_cycle_attempts_total
+        - rustfs_scanner_cycle_duration_seconds
+        - rustfs_scanner_cycle_last_progress_age
+        - rustfs_scanner_current_cycle_age_seconds
+        - rustfs_scanner_current_cycle_objects_scanned
+        - rustfs_scanner_current_cycle_objects_per_second
+        - rustfs_scanner_last_cycle_duration_seconds
+        - rustfs_scanner_last_activity_seconds
+        - rustfs_scanner_objects_scanned_total
+        - rustfs_scanner_directories_scanned_total
+        - rustfs_scanner_versions_scanned_total
+        # capacity / drives
+        - rustfs_cluster_capacity_used_bytes
+        - rustfs_cluster_capacity_usable_total_bytes
+        - rustfs_cluster_usage_objects_count
+        - rustfs_cluster_usage_objects_total_bytes
+        - rustfs_cluster_usage_objects_buckets_count
+        - rustfs_system_drive_health
+        - rustfs_system_drive_runtime_state
+        - rustfs_system_drive_used_bytes
+        - rustfs_system_drive_free_bytes
+        - rustfs_system_drive_total_bytes
+        - rustfs_system_drive_online_count
+        - rustfs_system_drive_offline_count
+        # heal
+        - rustfs_heal_mrf_queue_depth
+        - rustfs_heal_mrf_queue_bytes
+        - rustfs_heal_mrf_unverified_legacy_oldest_age_seconds
+        - rustfs_heal_resume_gc_inspected_total
+        - rustfs_heal_resume_gc_inspect_errors_total
+        # request health (histogram: 16 buckets + count/sum)
+        - rustfs_http_server_requests_total
+        - rustfs_http_server_active_requests
+        - rustfs_http_server_request_duration_seconds
+```
+
+That is **42 names ≈ 67 series** with the current label sets; dropping the latency histogram saves 18 of
+them. The in-cluster collector stays generic — the allowlist lives with the relay, next to the rules.
 
 No scrape job is added; Prometheus's OTLP receiver promotes `service.name` and `service.instance.id`
 to labels.
@@ -273,7 +353,7 @@ restarts) lives with the rules.
 | --- | --- |
 | `ansible/vars/picluster.yml` or `ansible/host_vars/node1.yml` | `rustfs_server_env_extra` → `RUSTFS_OBS_ENDPOINT=http://127.0.0.1:4318` |
 | `ansible/host_vars/node1.yml` | extra fluent-bit tail input |
-| `ansible/roles/otelcol_host/` (new) | install `otelcol-contrib` 0.166.0 (arm64), config (localhost OTLP receiver + `file_storage` queue + `resource` processor setting `host.name=node1` + `otlphttp` exporter), systemd unit, `/var/lib/otelcol/queue` |
+| `ansible/roles/otelcol_host/` (new) | install `otelcol-contrib` 0.166.0 (arm64), config (localhost OTLP receiver + `file_storage` queue + `filter/rustfs_keep` allowlist + `resource` processor setting `host.name=node1` + `otlphttp` exporter), systemd unit, `/var/lib/otelcol/queue` |
 | `kubernetes/platform/opentelemetry-collector/app/...` | OTLP Service exposure + `CiliumNetworkPolicy` restricted to node1 (for the relay) |
 | `kubernetes/platform/kube-prometheus-stack/app/components/open-telemetry-receiver/values.yaml` | add `host.name` to `promoteResourceAttributes` so the relay's resource attribute becomes a label |
 | `kubernetes/platform/kube-prometheus-stack/app/components/alerting/` (or a `rustfs-monitoring` component) | `PrometheusRule` + `GrafanaDashboard` |
@@ -296,6 +376,8 @@ restarts) lives with the rules.
 - `rustfs_*` series present in Prometheus with `service_name="rustfs"` and `host_name="node1"` (the
   label requires the relay `resource` processor plus a Prometheus promotion entry — raw RustFS has no
   `host.name`, see the spike results below).
+- Only allowlisted series arrive: `count({__name__=~"rustfs_.*"})` is ~67, and no `rustfs_io_get_*`,
+  `rustfs_s3_list_*` or `rustfs_internal_stage_*` exists in Prometheus.
 - Collector metrics pipeline healthy (`otelcol_exporter_send_failed_metric_points` flat).
 - Logs visible in Loki/Elasticsearch for `{host="node1"}` with a `rustfs` tag; a test line appears
   within one flush interval.
@@ -322,6 +404,7 @@ list were used instead). Nothing was deployed to the prod or dev cluster.
 | Check | Result |
 | --- | --- |
 | Series inventory | **564 distinct `rustfs_*` series names (~2 200 data points per export once warm; 443 names on the first export)** — scanner, cluster/capacity, drive, heal, HTTP, background-window, ILM, memory-allocator, process |
+| Allowlist | the 42-name filter above forwards **~67 series (97 % drop)**; `io_get_*`, `s3_list_*`, `internal_stage_*` and the allocator/ILM detail stay on node1 |
 | Export cadence | one export per `RUSTFS_OBS_METER_INTERVAL=60`; first series visible ~60 s after RustFS start |
 | Scanner semantics | `rustfs_scanner_cycles_total{result}` observed `success` and, on the first cycle, `deferred`; `rustfs_scanner_last_cycle_result` 1=success (2=error, 3=partial, 4=superseded, 5=deferred); `rustfs_scanner_objects_scanned_total` rises once objects exist |
 | Collector outage ≥10 min | relay queued to `file_storage` (queue file 256 KiB → 4 MiB); RustFS `/health` 200, **0 restarts**, S3 put/head OK |
@@ -349,6 +432,8 @@ full queue window (10 min was tested; the 5 000-batch bound was not reached).
 | Relay outage loses that interval's telemetry | RustFS's reader does not buffer; each failed export is dropped and logged as `PeriodicReader.ExportError` at level `error`, which the log tail surfaces |
 | Duplicate logs | `RUSTFS_OBS_LOGS_EXPORT_ENABLED=false` |
 | Metric names change between releases | Pin rules to the 1.0.7 series and re-check on every RustFS upgrade (`MINIO-005`) |
+| Allowlist hides a series a later panel needs | The inventory and list live in this ADR; widen the allowlist in Git and re-run the relay role (no cluster change) |
+| Prometheus headroom | The allowlist keeps this addition at ~67 series; the existing ~439 k head series / 98 % memory limit is a separate, pre-existing capacity item (see cluster status) |
 | Scanner-stall false positives on an idle store | Validate counter semantics first; prefer cycle errors and readiness |
 | Node1 power/thermal constraints | The relay is a small static binary (<100 MB RSS, idle CPU) — measured in the spike; the in-cluster collector still runs on a worker |
 | **Cluster/collector outage must not affect the backup backend** | RustFS now depends only on `localhost`; fail-open verified on 1.0.7 (unreachable endpoint → healthy, 0 restarts); the relay buffers the cluster path. If the relay proves too heavy, fall back to option 1 or logs-only |
