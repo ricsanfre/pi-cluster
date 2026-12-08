@@ -26,8 +26,8 @@ traces:
       enabled: true
     thriftHttp:
       enabled: true
-  opencensus:
-    enabled: true
+  # NOTE: the opencensus receiver was removed in Tempo 2.10.x; enabling it
+  # makes the distributor crash on config load. OTel SDKs use OTLP.
 
 # Configure distributor
 distributor:
