@@ -51,7 +51,10 @@ spec:
     name: flux-system
   dependsOn:
     - name: cloudnative-pg-app
-    - name: cert-manager-app
+    # The chart creates its own Issuer/Certificates, so start only after the
+    # cert-manager webhook and issuers are configured. cert-manager-config
+    # already dependsOn cert-manager-app, so it covers the operator too.
+    - name: cert-manager-config
   path: ./kubernetes/platform/databases/plugin-barman-cloud/app/overlays/prod
   prune: true
   wait: true

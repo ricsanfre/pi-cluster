@@ -31,7 +31,10 @@ spec:
     name: flux-system
   dependsOn:
     - name: cloudnative-pg-app
-    - name: cert-manager-app
+    # The chart creates its own Issuer/Certificates; wait for the cert-manager
+    # webhook and issuers so the plugin pod does not race the TLS secrets.
+    # cert-manager-config already dependsOn cert-manager-app.
+    - name: cert-manager-config
   path: ./kubernetes/platform/databases/plugin-barman-cloud/app/overlays/dev
   prune: true
   wait: true
