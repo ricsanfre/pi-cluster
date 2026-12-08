@@ -7,7 +7,8 @@ COPY --from=ghcr.io/opentofu/opentofu:1.13.9 /usr/local/bin/tofu /usr/local/bin/
 
 # kubectl, helm and opentofu are also pinned in .mise.toml, which is the source
 # of truth. Bump both files together: `make check-runner-versions` (run by CI)
-# fails when they disagree.
+# fails when they disagree, and also when the referenced tag is not published
+# in the registry (see issue #2041).
 
 FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
