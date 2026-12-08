@@ -293,7 +293,13 @@ $PROM/api/v1/query?query=topk(15,count%20by%20(__name__)(%7B__name__%3D~%22.%2B%
 
 Verify:
 
-- `prometheus_tsdb_head_series` drops within minutes; RSS follows.
+- The instant series count for the job drops on the next scrape (`count({job="kubelet"})`), while
+  `prometheus_tsdb_head_series` and RSS fall only at the next head garbage collection / block cut —
+  the head keeps stale series until its minimum time passes their last sample (typically 2-3 h).
+- The effective retention is `prometheus_tsdb_retention_limit_bytes` / `_seconds`. Prometheus 3.x reads
+  retention from the generated config (`storage.tsdb.retention.*` in `/api/v1/status/config`), so
+  `/api/v1/status/flags` can still show the old `--storage.tsdb.retention.size` value and must not be
+  used alone to confirm the change.
 - PVC usage falls only as blocks written before the change expire (≤ retention).
 - The k3s apiserver dashboard and the operational etcd/API queries still work
   (`apiserver_request_duration_seconds_bucket`, `apiserver_request_sli_duration_seconds_bucket`,
