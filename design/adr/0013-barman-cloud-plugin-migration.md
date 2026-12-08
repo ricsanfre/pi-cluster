@@ -40,7 +40,7 @@ silent until a restore is attempted.
 | Operator chart | `cloudnative-pg` **0.29.2** (app **1.30.2**) |
 | Operator namespace | `databases` (not the upstream default `cnpg-system`) |
 | Chart repository | `https://cloudnative-pg.github.io/charts` |
-| Plugin chart pin | `plugin-barman-cloud` **0.9.0** (app **v0.16.0**), merged but **not deployed** — see *Version pinning* |
+| Plugin chart pin | `plugin-barman-cloud` **0.9.0** (app **v0.16.0**), **validated on the pinned version** (2026-12-08), not yet wired into prod — see *Version pinning* |
 | Clusters | 2, both in `databases` |
 | WAL archiving | `ContinuousArchiving=True` on both |
 | Base backups | daily since 2026-11-01 |
@@ -50,31 +50,25 @@ silent until a restore is attempted.
 ### Version pinning
 
 `plugin-barman-cloud` is pinned at **0.9.0** (app **v0.16.0**, 2026-11-09) in
-`kubernetes/platform/databases/plugin-barman-cloud/app/base/helm.yaml`. That bump is already merged, and
-it is harmless today: the app has no Flux Kustomization, so nothing is deployed.
+`kubernetes/platform/databases/plugin-barman-cloud/app/base/helm.yaml`. That bump is merged, and the
+**pinned version was re-validated in the dev cluster on 2026-12-08** (see *Re-validation* below): chart
+`0.9.0`, image `v0.16.0`, ObjectStore CRD `v1` (controller-gen 0.23.0), operator `1.30.2`. The app still
+has no Flux Kustomization in prod, so nothing is deployed yet.
 
-It does mean the pin is **ahead of the evidence in this ADR**, which was measured on **v0.15.1**
-(2026-09-30). Those measurements are what set the production sidecar limits, so the migration must
-re-validate them on v0.16.0 before the switch:
+The original PoC ran on **v0.15.1** (2026-09-30), which set the sidecar limits. The re-run confirmed
+them on the pin:
 
-| | Measured in the PoC | Pinned now |
+| | Original PoC (2026-11-14) | Re-validation (2026-12-08) |
 | --- | --- | --- |
-| Chart | `0.8.1` | `0.9.0` |
-| Plugin | `v0.15.1` | `v0.16.0` |
-
-To re-measure or re-check before wiring the plugin:
-
-- **Sidecar sizing** — idle ~15 MiB, 294–356 MiB while restoring WAL on a restarted standby, and
-  `256Mi` `OOMKilled` in the PoC. These are the numbers behind the recommended requests `50m`/`64Mi`
-  and limits `500m`/`512Mi`, so they must be confirmed on v0.16.0.
-- **RustFS compatibility** — the operand moves to `barman-cloud` module `v0.7.0`; the PoC validated
-  `barman-cloud 3.20.1` against RustFS `1.0.4`.
-- **CNPG-I protocol version** — whether v0.16.0 implements what operator `1.30.2` speaks. The plugin is
-  coupled to the operator by protocol, not by chart version, so a mismatch only shows up on deployment.
+| Chart | `0.8.1` | **`0.9.0`** |
+| Plugin | `v0.15.1` | **`v0.16.0`** |
+| CNPG operator | `1.30.1` | **`1.30.2`** (same as prod) |
+| Sidecar peak (standby WAL catch-up) | 294–356 MiB @ 250m | **360 MiB @ 500m** (limit `512Mi`/`500m`) |
 
 What v0.16.0 adds that is worth having here: `s3AddressingStyle` (path-style addressing, directly
 relevant to RustFS), zstd base-backup compression, SSE-C, `sidecarImage` as a plugin parameter, and
-`WATCH_NAMESPACE` to scope the cache.
+`WATCH_NAMESPACE` to scope the cache. The plugin requires CloudNativePG **≥ 1.30**, which prod meets
+(`1.30.2`).
 
 Both v0.16.0 images are multi-arch (`linux/amd64`, `linux/arm64`, verified against the registry
 manifests on 2026-11-22), so the ARM64 criterion that disqualified other options still holds for the
@@ -217,12 +211,14 @@ away a hard constraint.
 
 ## Migration Plan
 
-Repository changes, in dependency order. Nothing is applied until the PoC below passes.
+Repository changes, in dependency order. The PoC below has passed on the pinned version
+(2026-12-08), so the rollout can proceed in the order given.
 
 1. **Platform component** `kubernetes/platform/databases/plugin-barman-cloud/app/`
    - HelmRelease pinned to chart `0.9.0` (app `v0.16.0`) from the existing `cloudnative-pg`
-     `HelmRepository`, in namespace `databases`. The pin is already in place; **validate it** by
-     re-running the PoC (see *Version pinning*) before adding the Kustomization that deploys it.
+     `HelmRepository`, in namespace `databases`. The pin was **validated on v0.16.0** in the
+     2026-12-08 re-run (see *Re-validation*); the remaining step is adding the Kustomization that
+     deploys it.
    - New Flux Kustomization `plugin-barman-cloud-app` in `kubernetes/clusters/prod/infra/` with
      `dependsOn: cloudnative-pg-app`, registered in the infra `kustomization.yaml`.
 2. **ObjectStore resources** in `kubernetes/platform/keycloak/database/base/` and
@@ -256,7 +252,9 @@ Repository changes, in dependency order. Nothing is applied until the PoC below 
 
 ## Proof of Concept
 
-Desk research only so far. The plugin must live in the operator's namespace, so it cannot be trialled
+Run twice: the original rehearsal on 2026-11-14 (chart `0.8.1` / plugin `v0.15.1`) and a re-validation
+on 2026-12-08 against the pinned chart `0.9.0` / plugin `v0.16.0`. The plugin must live in the
+operator's namespace, so it cannot be trialled
 in a throwaway namespace of the production cluster without deploying a second operator. The PoC
 belongs in the dev k3d cluster, in `test/cnpg-barman/`:
 
@@ -296,6 +294,9 @@ Open questions the PoC must answer:
 | Behaviour of the rolling restart on a 2-instance cluster | Temporary single-instance exposure |
 | Does `endpointCA` need to be set in production? | The dev RustFS uses a private CA; the production endpoint may not |
 
+The two runs answered the version-specific questions on the pin (client ↔ RustFS, plugin ↔ operator
+1.30.2, sidecar sizing); `endpointCA` stays a production-specific check.
+
 ### PoC results (2026-11-14, dev k3d)
 
 Environment: CloudNativePG chart `0.29.1` (app `1.30.1`), plugin chart `0.8.1` (app
@@ -330,6 +331,34 @@ Findings that change the migration plan:
   reachable from the PoC environment to confirm.
 - The operator's deprecation warning still says "removed in 1.31.0", matching the note above.
 
+### Re-validation (2026-12-08, dev k3d, pinned version)
+
+Environment: CloudNativePG chart `0.29.2` (app **1.30.2**, the version running in prod), plugin chart
+**`0.9.0`** (app **`v0.16.0`**), ObjectStore CRD **`v1`** (controller-gen 0.23.0), RustFS `1.0.7` over
+TLS with the dev CA, 2-instance cluster. The same `poc.sh` gates were run in order.
+
+| Gate | Result |
+| --- | --- |
+| In-tree baseline | `ContinuousArchiving=True`; base backup `poc-intree-kztgp` completed |
+| Atomic switch on v0.16.0 | `spec.backup` removed, `ObjectStore` + `spec.plugins` accepted by CRD `v1`; rolling restart, **2/2** pods, primary unchanged, `ContinuousArchiving=True` |
+| WAL archived by the sidecar | `last_archived_wal` `…005` → `…007` |
+| Plugin base backup | `poc-plugin-s2gm2` completed, `method=plugin` |
+| `ScheduledBackup` | `method=plugin` + `pluginConfiguration` accepted |
+| Sidecar footprint | idle **15 MiB / 22m**; standby catching up **360 MiB / 500m** (limit `512Mi`/`500m`) |
+| Restore from latest plugin backup | `phase-a` + `phase-b` markers |
+| Restore across the switch (`targetTime` between the two runs) | only `phase-a` — the plugin read the in-tree base backup and replayed plugin-archived WAL |
+
+**No manifest change was needed for v0.16.0.** Two environmental issues were fixed during the run and
+are now encoded in `test/cnpg-barman/`:
+
+- The 2026-11-14 PoC data was still in the dev object store, so
+  `barman-cloud-check-wal-archive` failed with `Expected empty archive`. A fresh destination prefix is
+  required per run — the same constraint applies if the production bucket ever holds WAL for the same
+  `serverName`.
+- `restore-intree` carries the run's `targetTime`; a new run must move it between its own phase A and
+  phase B markers, otherwise recovery fails with `no target backup found`. The committed manifest now
+  holds the 2026-12-08 timestamp.
+
 ## Risks
 
 | Risk | Mitigation |
@@ -337,7 +366,7 @@ Findings that change the migration plan:
 | Sidecar footprint degrades 8 GB nodes | Set `instanceSidecarConfiguration.resources` explicitly: requests 50m/64Mi, memory limit 512Mi, CPU limit 500m. 256Mi was OOMKilled during WAL catch-up; idle use is ~15Mi |
 | WAL gap during migration | Take a base backup immediately before; verify `ContinuousArchiving=True` and a restore after |
 | RustFS incompatibility with barman 3.20.1 | Verified in the dev PoC; re-check against production RustFS before the switch |
-| Plugin chart supports only the latest plugin point release | Pin chart `0.8.1`; upgrade deliberately |
+| Plugin chart supports only the latest plugin point release | Pin chart `0.9.0` (re-validated 2026-12-08); upgrade deliberately |
 | Operator/plugin namespace coupling | Both stay in `databases`; document it in the service runbook |
 
 ## References
