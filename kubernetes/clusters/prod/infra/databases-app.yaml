@@ -34,6 +34,29 @@ spec:
   timeout: 10m
   wait: true
 ---
+# Barman Cloud CNPG-I plugin (ADR 0013). Same namespace as the operator
+# (databases): CloudNativePG discovers plugins through Services labelled
+# cnpg.io/pluginName in its own namespace. Reuses the cloudnative-pg
+# HelmRepository; the chart creates its gRPC certificates through cert-manager.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: plugin-barman-cloud-app
+  namespace: flux-system
+spec:
+  interval: 30m
+  targetNamespace: databases
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cloudnative-pg-app
+    - name: cert-manager-app
+  path: ./kubernetes/platform/databases/plugin-barman-cloud/app/overlays/prod
+  prune: true
+  wait: true
+  timeout: 5m
+---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
