@@ -72,6 +72,13 @@ restic repositories, and Loki/Tempo storage at the same time.
 | Loki | chunks + index, continuous writes | continuous |
 | Tempo | trace blocks, continuous writes + flushes | continuous |
 
+**Observability gap.** RustFS exposes no Prometheus scrape endpoint, and `RUSTFS_OBS_ENDPOINT` is not
+configured on `node1`, so a scanner/CPU regression is visible only as host CPU/load
+(`node_load1{kubernetes_node="node1"}`), RustFS CPU, and `/var/log/rustfs/rustfs.log` (the scanner
+checkpoint errors). The OTLP push + log-tail design is
+[ADR 0015](../../design/adr/0015-rustfs-observability.md); until it lands, include those signals in the
+post-upgrade verification.
+
 Procedure:
 
 1. Capture the healthy state of every consumer, so a post-upgrade failure is attributable.
