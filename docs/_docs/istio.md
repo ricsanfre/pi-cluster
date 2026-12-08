@@ -196,7 +196,7 @@ Installation using `Helm` (Release 3):
 - Step 1: Add the Istio Helm repository:
 
   ```shell
-  helm repo add istio https://istio-release.storage.googleapis.com/charts
+  helm repo add istio https://blob.istio.io/istio-release/charts
   ```
 - Step2: Fetch the latest charts from the repository:
 
@@ -400,7 +400,7 @@ Installation using `Helm` (Release 3):
 - Step 2: Add the Kiali Helm repository:
 
   ```shell
-  helm repo add kiali https://istio-release.storage.googleapis.com/charts
+  helm repo add kiali https://kiali.org/helm-charts
   ```
 - Step 3: Fetch the latest charts from the repository:
 
