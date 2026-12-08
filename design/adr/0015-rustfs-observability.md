@@ -79,7 +79,8 @@ cluster change), metrics (exposure + endpoint), then alerts/dashboard once the s
 
 ### Option 3: Host-local collector agent on node1
 
-- **Pros:** isolates node1's pipeline.
+- **Pros:** isolates node1's pipeline; RustFS only talks to `localhost`, so a cluster outage cannot
+  affect the backup backend and the agent can buffer locally through it.
 - **Cons:** another daemon on a 4 GB Pi, and it still needs a path to Prometheus/Loki; more to manage
   than a single restricted Service.
 
@@ -113,6 +114,29 @@ Loki/Elasticsearch, so OTLP logs would duplicate them. Traces stay off until the
 
 No scrape job is added; Prometheus's OTLP receiver promotes `service.name` and `service.instance.id`
 to labels.
+
+### Failure independence — the telemetry path must be fail-open
+
+RustFS is the **backup backend**: the cluster depends on RustFS, not the other way round. The OTLP path
+must never be able to affect RustFS availability:
+
+- **Measured (2026-12-08, RustFS 1.0.7):** started with
+  `RUSTFS_OBS_ENDPOINT=http://10.255.255.1:4318` (unroutable): `/health` stayed `200`, the container
+  stayed running with **0 restarts** for ~40 s, no exporter panic. The Rust `opentelemetry` exporters are
+  asynchronous (`PeriodicReader`); building the exporter does not connect, and export failures are
+  network errors that are dropped/retried — not fatal.
+- **Phase 2 gate:** in the dev spike, stop the collector for ≥10 min and confirm RustFS stays healthy,
+  the data path is unaffected and CPU stays bounded; the only effect must be missing telemetry.
+- Set a short exporter timeout (`RUSTFS_OBS_METRIC_TIMEOUT_MILLIS`, and the trace/log equivalents) so
+  retries do not accumulate.
+- **If RustFS ever fails or degrades on an unreachable exporter, do not ship option B** — switch to the
+  host-local collector (option 3) or logs-only (option 2).
+- Known upstream issue rustfs/rustfs **#8364** (a `PeriodicReader` panic reported on 1.0.1) must be
+  re-checked on the pinned **1.0.7** before Phase 2; pin the version and re-verify on every upgrade.
+- **Blind spot during a cluster outage:** an in-cluster collector is exactly what you cannot observe
+  when the cluster is down. The local `/var/log/rustfs/rustfs.log` remains the evidence path; fluent-bit
+  buffers and forwards when fluentd returns. If telemetry during cluster outages is required, option 3 is
+  the robust design and option B should not be chosen.
 
 ### Logs — host fluent-bit tail
 
@@ -194,6 +218,8 @@ restarts) lives with the rules.
   within one flush interval.
 - Freshness: collector scrape interval ~30 s and `RUSTFS_OBS_METER_INTERVAL=60`.
 - Footprint on node1: RustFS RSS/CPU unchanged within noise.
+- **Collector-down test (Phase 2 gate):** stop the collector for ≥10 min; RustFS `/health` stays 200,
+  the data path is unaffected, CPU stays bounded, no restarts; only telemetry is missing.
 - Trigger one rule in a controlled way before trusting it (e.g. a bad endpoint and the missing-series
   behaviour).
 
@@ -207,6 +233,7 @@ restarts) lives with the rules.
 | Metric names change between releases | Pin rules to the 1.0.7 series and re-check on every RustFS upgrade (`MINIO-005`) |
 | Scanner-stall false positives on an idle store | Validate counter semantics first; prefer cycle errors and readiness |
 | Node1 power/thermal constraints | Only the OTLP send and the tail are added; the collector already runs on a worker |
+| **Cluster/collector outage must not affect the backup backend** | Fail-open verified on 1.0.7 (unreachable endpoint → healthy, 0 restarts); Phase 2 requires the collector-down test, short exporter timeouts, and a fallback to option 3 or logs-only if RustFS ever degrades |
 
 ## Rollback
 
