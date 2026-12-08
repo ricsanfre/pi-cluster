@@ -1,0 +1,18 @@
+---
+# Spegel (K3s embedded registry) monitoring.
+#
+# Spegel runs in-process inside k3s, so there is no workload to scrape: its
+# metrics arrive through the kubelet /metrics endpoint (job="kubelet") and are
+# already covered by the kube-prometheus-stack kubelet ServiceMonitor. This
+# component only ships the dashboard.
+#
+# The dashboard is inlined rather than loaded from a provider URL: upstream
+# deleted the chart's dashboard in v0.8.0 and explicitly will not maintain one,
+# and the 0.7.x version filters on a `pod` label the kubelet scrape does not
+# have. Re-adding it was tracked in issue #1935, unblocked by k3s v1.37.3+k3s1,
+# the first adopted release embedding upstream spegel v0.8.1.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - grafana-dashboard.yaml
