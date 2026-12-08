@@ -35,5 +35,7 @@ spec:
         cpu: 50m
         memory: 64Mi
       limits:
-        cpu: 500m
+        # 500m is enough for the WAL catch-up but throttles the short
+        # barman-cloud-wal-archive bursts (CPUThrottlingHigh on the sidecar).
+        cpu: "1"
         memory: 512Mi
