@@ -10,6 +10,11 @@ Proposed
 > original direct push to the in-cluster collector. RustFS is the backup backend and must not depend on
 > the cluster for availability; the relay talks to RustFS over `localhost` and buffers to disk while the
 > cluster is down. The direct push remains the fallback if the relay is too heavy.
+>
+> **Spike update 2026-12-08:** the Phase 2 verification spike ran (RustFS 1.0.7 → relay 0.166.0,
+> host-local PoC). Series inventory, queue/replay and fail-open are verified and the alert metric names
+> were corrected — see [Spike results](#spike-results-2026-12-08-rustfs-107). Still open: node1 (ARM64)
+> footprint, the LAN-only collector exposure, and the `host_name` label promotion.
 
 ## Context
 
@@ -179,6 +184,17 @@ must never be able to affect RustFS availability:
   buffered metrics replay. Separately, stop the **relay** and confirm RustFS stays healthy (connection
   refused is fail-open). The only effect of either outage must be delayed/lost telemetry, never a RustFS
   data-path impact.
+- **Buffer ownership (measured 2026-12-08):** only the **relay** buffers durably. RustFS's
+  `PeriodicReader` drops the interval when the local relay refuses the connection and logs
+  `PeriodicReader.ExportError … HTTP export failed: network error` once per meter interval at
+  `RUSTFS_OBS_LOGGER_LEVEL=error`. A relay-down window is therefore **lost telemetry**, and that log
+  line is the only local trace of it; a cluster-down window is buffered by the relay and replayed.
+- **Host identity:** RustFS 1.0.7 sets `service.name=rustfs`, `service.instance.id=<server IP>`,
+  `rustfs.node=<server IP>` and `network.local.address`, but **no `host.name`**. Prometheus only
+  promotes the resource attributes listed in `promoteResourceAttributes`
+  (`kube-prometheus-stack/app/components/open-telemetry-receiver/values.yaml`), which does not include
+  `host.name`. To get the `host_name="node1"` label promised by this ADR, the relay must add it with a
+  `resource` processor and Prometheus must promote it; otherwise use `service_instance_id`.
 - Set a short exporter timeout (`RUSTFS_OBS_METRIC_TIMEOUT_MILLIS`, and the trace/log equivalents) in
   RustFS, and `timeout: 5s` in the relay, so retries do not accumulate.
 - The selected design already removes the cluster dependency from RustFS. If RustFS ever degrades when
@@ -226,18 +242,26 @@ No public hostname, no TLS/mTLS in the first increment; that is a later decision
 
 ### Alerts and dashboard
 
-RustFS 1.0.7 exports scanner/readiness/heal metrics. Verify the names against the live series before
-committing rules. Draft rules, next to the existing alerting component:
+RustFS 1.0.7 exports scanner/readiness/heal metrics. **The names below were verified against the live
+series in the 2026-12-08 spike** (see [Spike results](#spike-results-2026-12-08-rustfs-107)); two of the
+original draft expressions used series that do not exist in 1.0.7, and the stall rule used the wrong
+signal. Rules, next to the existing alerting component:
 
-| Alert | Expression (draft) | Severity |
+| Alert | Expression (verified) | Severity |
 | --- | --- | --- |
 | `RustFSNotReady` | `rustfs_runtime_readiness_ready == 0` for 5 m | critical |
 | `RustFSScannerCycleErrors` | `increase(rustfs_scanner_cycles_total{result="error"}[15m]) > 0` | warning |
-| `RustFSScannerStalled` | no increase in `rustfs_scanner_objects_scanned_total` for 30 m while ready | warning |
+| `RustFSScannerStalled` | `rustfs_scanner_cycle_last_progress_age > 1800 and rustfs_scanner_runtime_active == 1` for 15 m | warning |
 | `RustFSRestartLoop` | `increase(rustfs_start_total[1h]) > 1` | warning |
-| `RustFSHealBacklog` | p95 `rustfs_heal_queue_delay_seconds` > 5 m for 15 m | warning |
-| `RustFSCapacity` | `rustfs_capacity_current_bytes / node_filesystem_size_bytes{mountpoint="/storage"} > 0.8` | warning |
+| `RustFSHealBacklog` | `max_over_time(rustfs_heal_mrf_queue_depth[15m]) > 1000` or `rustfs_heal_mrf_unverified_legacy_oldest_age_seconds > 300` | warning |
+| `RustFSCapacity` | `rustfs_cluster_capacity_used_bytes / rustfs_cluster_capacity_usable_total_bytes{collection_scope="cluster"} > 0.8` | warning |
+| `RustFSDriveUnhealthy` | `rustfs_system_drive_health{collection_scope="local"} == 0` for 5 m | critical |
 | `RustFSScannerCheckpointFailing` (Loki) | Loki filter on `Scanner periodic checkpoint save failed` for `node1` | warning |
+
+Do **not** express the scanner alert as `result!="success"`: a normal start-up emits
+`rustfs_scanner_cycles_total{result="deferred"}` (observed on the first cycle of a fresh instance).
+Target `result="error"` only, or use `rustfs_scanner_last_cycle_result` (0 unknown, 1 success,
+2 error, 3 partial, 4 superseded, 5 deferred) if partial cycles must also page.
 
 The log rule is deliberately independent of OTLP: it still fires if the collector or the receiver is
 broken. A Grafana dashboard (readiness, scanner cycles/objects/duration, capacity, heal queue,
@@ -249,8 +273,9 @@ restarts) lives with the rules.
 | --- | --- |
 | `ansible/vars/picluster.yml` or `ansible/host_vars/node1.yml` | `rustfs_server_env_extra` → `RUSTFS_OBS_ENDPOINT=http://127.0.0.1:4318` |
 | `ansible/host_vars/node1.yml` | extra fluent-bit tail input |
-| `ansible/roles/otelcol_host/` (new) | install `otelcol-contrib` 0.166.0 (arm64), config (localhost OTLP receiver + `file_storage` queue + `otlphttp` exporter), systemd unit, `/var/lib/otelcol/queue` |
+| `ansible/roles/otelcol_host/` (new) | install `otelcol-contrib` 0.166.0 (arm64), config (localhost OTLP receiver + `file_storage` queue + `resource` processor setting `host.name=node1` + `otlphttp` exporter), systemd unit, `/var/lib/otelcol/queue` |
 | `kubernetes/platform/opentelemetry-collector/app/...` | OTLP Service exposure + `CiliumNetworkPolicy` restricted to node1 (for the relay) |
+| `kubernetes/platform/kube-prometheus-stack/app/components/open-telemetry-receiver/values.yaml` | add `host.name` to `promoteResourceAttributes` so the relay's resource attribute becomes a label |
 | `kubernetes/platform/kube-prometheus-stack/app/components/alerting/` (or a `rustfs-monitoring` component) | `PrometheusRule` + `GrafanaDashboard` |
 | `ansible/tasks/create_rustfs_bearer_token.yml` | rename or delete the no-op task so it no longer implies a scrape path |
 | `docs/_docs/rustfs-baremetal.md` | link this ADR; mark OTLP as not enabled yet |
@@ -268,7 +293,9 @@ restarts) lives with the rules.
 
 ## Verification
 
-- `rustfs_*` series present in Prometheus with `service_name="rustfs"`, `host_name="node1"`.
+- `rustfs_*` series present in Prometheus with `service_name="rustfs"` and `host_name="node1"` (the
+  label requires the relay `resource` processor plus a Prometheus promotion entry — raw RustFS has no
+  `host.name`, see the spike results below).
 - Collector metrics pipeline healthy (`otelcol_exporter_send_failed_metric_points` flat).
 - Logs visible in Loki/Elasticsearch for `{host="node1"}` with a `rustfs` tag; a test line appears
   within one flush interval.
@@ -283,6 +310,34 @@ restarts) lives with the rules.
 - Trigger one rule in a controlled way before trusting it (e.g. a bad endpoint and the missing-series
   behaviour).
 
+### Spike results (2026-12-08, RustFS 1.0.7)
+
+Run: host-local Docker PoC (x86_64 laptop) — `rustfs/rustfs:1.0.7` → relay
+`otel/opentelemetry-collector-contrib:0.166.0` with the ADR config verbatim (receivers bound to
+`0.0.0.0` inside the container instead of `127.0.0.1`) → stand-in collector (same image, `debug` +
+`prometheus` exporters). **Not tested:** node1/ARM64 footprint, the LAN LoadBalancer / `CiliumNetworkPolicy`
+exposure, and Prometheus's own OTLP ingestion (the collector's `prometheus` exporter plus the promotion
+list were used instead). Nothing was deployed to the prod or dev cluster.
+
+| Check | Result |
+| --- | --- |
+| Series inventory | **564 distinct `rustfs_*` series names (~2 200 data points per export once warm; 443 names on the first export)** — scanner, cluster/capacity, drive, heal, HTTP, background-window, ILM, memory-allocator, process |
+| Export cadence | one export per `RUSTFS_OBS_METER_INTERVAL=60`; first series visible ~60 s after RustFS start |
+| Scanner semantics | `rustfs_scanner_cycles_total{result}` observed `success` and, on the first cycle, `deferred`; `rustfs_scanner_last_cycle_result` 1=success (2=error, 3=partial, 4=superseded, 5=deferred); `rustfs_scanner_objects_scanned_total` rises once objects exist |
+| Collector outage ≥10 min | relay queued to `file_storage` (queue file 256 KiB → 4 MiB); RustFS `/health` 200, **0 restarts**, S3 put/head OK |
+| Relay restart mid-outage | persisted queue survived the restart and was replayed |
+| Replay | on collector restart the buffered batches arrived: **10 600 data points**, oldest timestamp 17:36:39Z vs restart 17:46:39Z; send failures stopped within one retry interval |
+| Relay fail-open | relay stopped ~2 min: RustFS healthy, 0 restarts, S3 data path unaffected; RustFS logs `PeriodicReader.ExportError` once per interval |
+| Relay footprint | **41–57 MiB RSS, ~0.2 % CPU** at ~2 200 points/min (x86; the <100 MB target holds with margin — Pi measurement still required) |
+| Labels | collector `prometheus` exporter produced `job="rustfs"`, `instance="<ip>"`; resource attributes `service.name`, `service.instance.id`, `rustfs.node`, `deployment.environment.name` — **no `host.name`** |
+
+Corrections applied above: `rustfs_heal_queue_delay_seconds` and `rustfs_capacity_current_bytes` do not
+exist in 1.0.7 (heal is `rustfs_heal_mrf_*`; capacity is `rustfs_cluster_capacity_*` /
+`rustfs_system_drive_*`), a normal start-up emits scanner `deferred`, and the `host_name` label needs the
+relay `resource` processor plus a `promoteResourceAttributes` entry. Still open before Phase 2: measure
+the relay on node1 (ARM64, 4 GB), implement and test the LAN-only collector exposure, and confirm the
+full queue window (10 min was tested; the 5 000-batch bound was not reached).
+
 ## Risks and mitigations
 
 | Risk | Mitigation |
@@ -290,7 +345,8 @@ restarts) lives with the rules.
 | Unauthenticated OTLP on the LAN | Relay receivers bind to `127.0.0.1`; the in-cluster exposure is NetworkPolicy-restricted to node1 (for the relay only); no public route; TLS/mTLS later |
 | In-cluster collector outage | The relay keeps a persistent bounded queue and replays after recovery; RustFS is unaffected; the log path is independent |
 | Relay daemon failure on node1 | The relay is local and restarts independently; RustFS stays healthy (fail-open); telemetry pauses until it returns |
-| Queue growth during a long outage | `queue_size: 5000` batches on `file_storage`; the oldest are dropped after the bound; document the window |
+| Queue growth during a long outage | `queue_size: 5000` batches on `file_storage`; the oldest are dropped after the bound; measured ~4 MiB of queue per 10 min of collector downtime at ~2 200 points/min — document the window |
+| Relay outage loses that interval's telemetry | RustFS's reader does not buffer; each failed export is dropped and logged as `PeriodicReader.ExportError` at level `error`, which the log tail surfaces |
 | Duplicate logs | `RUSTFS_OBS_LOGS_EXPORT_ENABLED=false` |
 | Metric names change between releases | Pin rules to the 1.0.7 series and re-check on every RustFS upgrade (`MINIO-005`) |
 | Scanner-stall false positives on an idle store | Validate counter semantics first; prefer cycle errors and readiness |
