@@ -279,23 +279,14 @@ spec:
         passwordSecret:
           name: orders-db-secret
 
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://k3s-barman/postgres-ecommerce
-      endpointURL: https://s3.example.com:9091
-      s3Credentials:
-        accessKeyId:
-          name: postgres-ecommerce-s3-secret
-          key: AWS_ACCESS_KEY_ID
-        secretAccessKey:
-          name: postgres-ecommerce-s3-secret
-          key: AWS_SECRET_ACCESS_KEY
-      data:
-        compression: bzip2
-      wal:
-        compression: bzip2
-        maxParallel: 8
-    retentionPolicy: "30d"
+  # Backup through the Barman Cloud plugin (see "Configuring backup to an
+  # external Object Store"): the destination and credentials live in an
+  # ObjectStore resource, not in the Cluster.
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: postgres-ecommerce
 ```
 
 Where:
@@ -415,6 +406,10 @@ Password to be provided need to be extracted from the database secret.
 
 ### Configuring backup to external Object Store
 
+Backups go through the **Barman Cloud plugin** (`barman-cloud.cloudnative-pg.io`). The in-tree
+`spec.backup.barmanObjectStore` is deprecated and removed in CloudNativePG 1.32, so the destination
+and credentials live in an `ObjectStore` resource instead of the `Cluster` (ADR 0013).
+
 S3, storage server, like Minio need to be configured.
 
 - A bucket, `cloudnative-pg` and an specific user with read-write access need to be configured
@@ -435,8 +430,49 @@ S3, storage server, like Minio need to be configured.
 
   ```
 
-- Step 2. Create Cluster with automated backup
+- Step 2. Create the `ObjectStore` (destination, credentials, retention)
 
+  The plugin runs a sidecar as a **restartable init container** in every instance pod. Size it explicitly:
+  ~15 MiB idle, up to ~360 MiB while a restarted standby restores WAL, so `512Mi` is the measured limit
+  and `256Mi` is not enough.
+
+  ```yaml
+  apiVersion: barmancloud.cnpg.io/v1
+  kind: ObjectStore
+  metadata:
+    name: mydatabase
+    namespace: databases
+  spec:
+    retentionPolicy: "30d"
+    configuration:
+      destinationPath: s3://cloudnative-pg/mydatabase
+      endpointURL: https://s3.ricsanfre.com:9091
+      s3Credentials:
+        accessKeyId:
+          name: cnpg-s3-secret
+          key: AWS_ACCESS_KEY_ID
+        secretAccessKey:
+          name: cnpg-s3-secret
+          key: AWS_SECRET_ACCESS_KEY
+      data:
+        compression: bzip2
+      wal:
+        compression: bzip2
+        maxParallel: 8
+    instanceSidecarConfiguration:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+  ```
+
+- Step 3. Create the Cluster and point it at the `ObjectStore` through `spec.plugins`
+
+  Do **not** set `spec.backup` at the same time: the plugin owns WAL archiving, and the in-tree fields
+  are rejected/removed.
 
   ```yaml
   apiVersion: postgresql.cnpg.io/v1
@@ -457,23 +493,11 @@ S3, storage server, like Minio need to be configured.
         owner: myuser
         secret:
           name: mydatabase-db-secret
-    backup:
-      barmanObjectStore:
-        data:
-          compression: bzip2
-        wal:
-          compression: bzip2
-          maxParallel: 8
-        destinationPath: s3://cloudnative-pg/backup
-        endpointURL: https://s3.ricsanfre.com:9091
-        s3Credentials:
-          accessKeyId:
-            name: cnpg-s3-secret
-            key: AWS_ACCESS_KEY_ID
-          secretAccessKey:
-            name: cnpg-s3-secret
-            key: AWS_SECRET_ACCESS_KEY
-      retentionPolicy: "30d"
+    plugins:
+      - name: barman-cloud.cloudnative-pg.io
+        isWALArchiver: true
+        parameters:
+          barmanObjectName: mydatabase
   ```
 
 
@@ -491,12 +515,16 @@ spec:
   cluster:
     name: mydatabase
   schedule: "0 0 3 * * *"   # Daily at 03:00 UTC
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   backupOwnerReference: self
   immediate: true             # Take first backup immediately
   target: primary             # Back up from primary (default) or prefer-standby
 ```
 
-See [CloudNative-PG Scheduled Backups](https://cloudnative-pg.io/documentation/current/backup_barmanobjectstore/#scheduled-backups) for the full cron syntax and configuration options.
+See [CloudNative-PG plugin base backups](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/) for
+the cron syntax and the backup options.
 
 
 ### Bootstrapping from an existing backup
@@ -523,19 +551,15 @@ spec:
       backupID: "20250114T030000"  # Specific backup ID (optional)
   externalClusters:
     - name: mydatabase       # Reference to the source backup repository
-      barmanObjectStore:
-        destinationPath: s3://cloudnative-pg/backup
-        endpointURL: https://s3.ricsanfre.com:9091
-        s3Credentials:
-          accessKeyId:
-            name: cnpg-s3-secret
-            key: AWS_ACCESS_KEY_ID
-          secretAccessKey:
-            name: cnpg-s3-secret
-            key: AWS_SECRET_ACCESS_KEY
-        wal:
-          maxParallel: 8
+      plugin:
+        name: barman-cloud.cloudnative-pg.io
+        parameters:
+          barmanObjectName: mydatabase   # ObjectStore in the same namespace
+          serverName: mydatabase         # server name used in the archive
 ```
+
+The `ObjectStore` referenced by `barmanObjectName` must exist in the recovery cluster's namespace;
+`serverName` defaults to the cluster name when omitted.
 
 Key recovery options:
 - `targetTime`: Point-in-time recovery to a specific timestamp
@@ -597,24 +621,13 @@ spec:
       secret:
         name: postgres-prod-secret
 
-  # Backup
-  backup:
-    barmanObjectStore:
-      destinationPath: s3://cloudnative-pg/postgres-prod
-      endpointURL: https://s3.ricsanfre.com:9091
-      s3Credentials:
-        accessKeyId:
-          name: cnpg-s3-secret
-          key: AWS_ACCESS_KEY_ID
-        secretAccessKey:
-          name: cnpg-s3-secret
-          key: AWS_SECRET_ACCESS_KEY
-      data:
-        compression: bzip2
-      wal:
-        compression: bzip2
-        maxParallel: 8
-    retentionPolicy: "30d"
+  # Backup: ObjectStore postgres-prod (see "Configuring backup to an external
+  # Object Store") + the plugin as WAL archiver
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: postgres-prod
 
   # Additional managed services
   managed:
@@ -634,6 +647,9 @@ spec:
   cluster:
     name: postgres-prod
   schedule: "0 0 3 * * *"
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   backupOwnerReference: self
 ```
 
