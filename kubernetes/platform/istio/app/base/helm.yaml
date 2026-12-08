@@ -5,7 +5,12 @@ metadata:
   name: istio
 spec:
   interval: 10m
-  url: https://istio-release.storage.googleapis.com/charts
+  # Istio moved chart hosting off Google Cloud Storage; the previous
+  # istio-release.storage.googleapis.com/charts endpoint now returns 403.
+  # blob.istio.io redirects to the current CDN and is the URL istio.io documents.
+  # All charts remain published at the pinned 1.30.9, so this is a host change
+  # only, not an upgrade.
+  url: https://blob.istio.io/istio-release/charts
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
