@@ -2,7 +2,7 @@
 title: S3 Backup Backend (RustFS)
 permalink: /docs/rustfs/
 description: How to deploy a RustFS S3 object storage server in Bare-metal environment as backup backend for our Raspberry Pi Kubernetes Cluster.
-last_modified_at: "19-06-2026"
+last_modified_at: "08-12-2026"
 ---
 
 {{site.data.alerts.note}} **MinIO migration**
@@ -530,7 +530,10 @@ Unlike MinIO, which exposes `/minio/v2/metrics/*` endpoints for direct Prometheu
 2. Set `RUSTFS_OBS_ENDPOINT=http://otel-collector:4318` in the RustFS config
 3. Configure Prometheus to scrape the OTel Collector's Prometheus exporter
 
-This is a separate project tracked outside this documentation.
+The OTLP pipeline for this cluster is specified in
+[ADR 0015](https://github.com/ricsanfre/pi-cluster/blob/master/design/adr/0015-rustfs-observability.md).
+It is **not enabled yet** — `RUSTFS_OBS_ENDPOINT` is unset, so RustFS-native metrics are not collected
+today; host CPU/load and `/var/log/rustfs/rustfs.log` are the only signals.
 {{site.data.alerts.end}}
 
 #### Observability configuration
