@@ -1,7 +1,8 @@
 # plugin-barman-cloud helm values (base)
 #
-# Chart 0.8.1 / plugin v0.15.1. The chart supports only the latest point
-# release of the plugin, so bump chart and image together.
+# Chart 0.9.0 / plugin v0.16.0 (validated in the dev PoC on 2026-12-08, ADR
+# 0013). The chart supports only the latest point release of the plugin, so
+# bump chart and image together.
 #
 # The chart requires cert-manager: it creates a self-signed Issuer and the
 # client/server certificates used for the gRPC link between the operator, the
