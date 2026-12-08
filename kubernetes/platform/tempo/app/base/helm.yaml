@@ -2,9 +2,11 @@
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository
 metadata:
-  name: grafana
+  # Tempo charts moved out of grafana/helm-charts; the community index still serves the
+  # 2.x charts (1.61.3) and will carry the 3.x ones (see ADR 0014). Loki keeps the old repo.
+  name: grafana-community
 spec:
-  url: https://grafana.github.io/helm-charts
+  url: https://grafana-community.github.io/helm-charts
   interval: 1h
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -19,7 +21,7 @@ spec:
       version: 1.61.3
       sourceRef:
         kind: HelmRepository
-        name: grafana
+        name: grafana-community
   releaseName: tempo
   targetNamespace: tempo
   install:
