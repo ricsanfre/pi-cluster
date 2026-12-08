@@ -86,6 +86,82 @@ Installation using `Helm` (Release 3):
   kubectl -n databases get pod
   ```
 
+### Barman Cloud plugin installation
+
+From CloudNative-PG 1.30, object-store backups are provided by the
+[Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/), a CNPG-I plugin that must run in
+the same namespace as the operator. The in-tree `spec.backup.barmanObjectStore` is deprecated since 1.26
+and removed in 1.32.
+
+Prerequisites:
+
+- CloudNative-PG **1.30** or newer (the plugin's minimum supported operator version).
+- cert-manager: the chart creates the Issuer and the certificates for the plugin's gRPC endpoint
+  (alternatively, bring your own certificate bundle).
+
+Installation using `Helm` (Release 3):
+
+- Step 1: Add/update the CloudNative-PG Helm repository (the same repository as the operator):
+
+  ```shell
+  helm repo add cnpg https://cloudnative-pg.github.io/charts
+  helm repo update
+  ```
+
+- Step 2: Create helm values file `plugin-barman-cloud-values.yml`
+
+  ```yml
+  # Install the ObjectStore CRD (barmancloud.cnpg.io/v1).
+  # Deleting the CRD deletes every ObjectStore and the backup configuration it holds.
+  crds:
+    create: true
+
+  # Controller replicas. The per-instance sidecar is sized separately through
+  # ObjectStore.spec.instanceSidecarConfiguration.
+  replicaCount: 1
+
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+  # Create a self-signed Issuer for the operator <-> plugin gRPC TLS.
+  certificate:
+    createIssuer: true
+  ```
+
+- Step 3: Install the plugin in the operator's namespace (`databases`):
+
+  ```shell
+  helm install plugin-barman-cloud cnpg/plugin-barman-cloud \
+    -f plugin-barman-cloud-values.yml --namespace databases --version 0.9.0
+  ```
+
+  {{site.data.alerts.important}}
+  The plugin must be installed in the **same namespace as the CloudNativePG operator**: the operator
+  discovers plugins through Services labelled `cnpg.io/pluginName` in its own namespace. Pin the chart
+  version; the chart only supports the latest point release of the plugin (chart `0.9.0` → plugin
+  `v0.16.0`).
+  {{site.data.alerts.end}}
+
+- Step 4: Confirm that the deployment, the CRD and the TLS pieces are ready:
+
+  ```shell
+  kubectl -n databases get deployment plugin-barman-cloud
+  kubectl get crd objectstores.barmancloud.cnpg.io
+  kubectl -n databases get certificate,issuer
+  kubectl -n databases get svc -l cnpg.io/pluginName=barman-cloud.cloudnative-pg.io
+  ```
+
+  The plugin pod can log a transient `FailedMount` / `ServerSecretNotFound` for the first minute while
+  cert-manager issues `barman-cloud-server-tls` and `barman-cloud-client-tls`; it retries and becomes
+  Ready.
+
+- Step 5: Create the `ObjectStore` and reference it from the `Cluster`'s `spec.plugins` — see
+  [Configuring backup to an external Object Store](#configuring-backup-to-external-object-store).
+
 ### Deploy PostgreSQL database
 
 Using CloudNative-PG operator, create a PostgreSQL Cluster CRD resource.
