@@ -248,24 +248,19 @@ spec:
     storageClass: longhorn
   externalClusters:
   - name: origin
-    barmanObjectStore:
-      destinationPath: s3://k3s-barman/postgres-keycloak
-      endpointURL: https://<S3_SERVER>:9091
-      serverName: postgres-keycloak
-      s3Credentials:
-        accessKeyId:
-          name: postgres-keycloak-s3-secret
-          key: AWS_ACCESS_KEY_ID
-        secretAccessKey:
-          name: postgres-keycloak-s3-secret
-          key: AWS_SECRET_ACCESS_KEY
+    plugin:
+      name: barman-cloud.cloudnative-pg.io
+      parameters:
+        barmanObjectName: postgres-keycloak
+        serverName: postgres-keycloak
   bootstrap:
     recovery:
       source: origin
 ```
 
-Replace `<S3_SERVER>` with the value from the precondition. Omitting `recoveryTarget` restores to the
-latest point; add one for point-in-time recovery.
+The `ObjectStore/postgres-keycloak` in `databases` holds the destination and credentials (since the
+ADR 0013 migration on 2026-12-08), so the recovery cluster no longer inlines `barmanObjectStore` or the
+S3 secret. Omitting `recoveryTarget` restores to the latest point; add one for point-in-time recovery.
 
 3. Apply the manifest and wait for the recovery cluster to become ready.
 
@@ -344,15 +339,18 @@ Rollback:
 
 References:
 
-- `kubernetes/platform/keycloak/database/base/postgres-cluster.yaml` — CNPG cluster and backup config.
+- `kubernetes/platform/keycloak/database/base/postgres-cluster.yaml` — CNPG cluster.
+- `kubernetes/platform/keycloak/database/components/backup/` — `ObjectStore`, plugin switch and
+  `ScheduledBackup`.
 - `kubernetes/platform/keycloak/app/base/keycloak.yaml` — `db.host`, needed for Option B.
 
 **Backup prerequisites (2026-11-01).** `postgres-keycloak` is covered by the `postgres-keycloak-daily`
 ScheduledBackup (02:30 daily, destination `s3://k3s-barman/postgres-keycloak`,
 `retentionPolicy: 30d`); the first base backup completed on 2026-11-01. If `firstRecoverabilityPoint`
 and `lastSuccessfulBackup` are ever empty again, the schedule has stopped working — investigate before
-attempting a restore. Separately, native Barman support is removed in CloudNativePG 1.31 — migrate to
-the Barman Cloud Plugin and update this runbook before upgrading the operator.
+attempting a restore. Since 2026-12-08 archives and backups go through the Barman Cloud plugin
+(`ObjectStore/postgres-keycloak`); the in-tree Barman code is removed in CloudNativePG 1.32, so the
+plugin is required before that operator upgrade.
 
 ## Rotate Keycloak Admin Credentials (Vault + Keycloak)
 
