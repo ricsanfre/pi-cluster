@@ -541,7 +541,7 @@ S3, storage server, like Minio need to be configured.
           cpu: 50m
           memory: 64Mi
         limits:
-          cpu: 500m
+          cpu: "1"          # 500m throttles the short WAL-archive bursts
           memory: 512Mi
   ```
 

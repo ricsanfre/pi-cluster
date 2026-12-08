@@ -63,7 +63,7 @@ them on the pin:
 | Chart | `0.8.1` | **`0.9.0`** |
 | Plugin | `v0.15.1` | **`v0.16.0`** |
 | CNPG operator | `1.30.1` | **`1.30.2`** (same as prod) |
-| Sidecar peak (standby WAL catch-up) | 294–356 MiB @ 250m | **360 MiB @ 500m** (limit `512Mi`/`500m`) |
+| Sidecar peak (standby WAL catch-up) | 294–356 MiB @ 250m | **360 MiB @ 500m** limit; raised to **1 CPU** after the migration (500m throttled the archive bursts) |
 
 What v0.16.0 adds that is worth having here: `s3AddressingStyle` (path-style addressing, directly
 relevant to RustFS), zstd base-backup compression, SSE-C, `sidecarImage` as a plugin parameter, and
@@ -194,7 +194,8 @@ away a hard constraint.
 - One more controller to run and monitor on a power-constrained homelab.
 - A sidecar is added to every PostgreSQL instance. Measured in the dev PoC: ~15 MiB idle per
   instance (<70 MiB for the 4 instances) and 294–356 MiB while a restarted instance restores WAL,
-  with a 512 MiB limit and a 500m CPU limit recommended.
+  with a 512 MiB memory limit and a 1 CPU limit recommended (500m throttled the WAL-archive bursts in
+  prod).
 - Each cluster takes a rolling restart when the migration is applied.
 
 ### Neutral
@@ -319,8 +320,9 @@ Findings that change the migration plan:
   memory limit `256Mi`, the sidecar on the restarted standby was `OOMKilled` while restoring WAL;
   `pg_stat_archiver.failed_count` rose by 6 and one segment was retried. PostgreSQL retried it and
   the archive caught up, and the restore proved there is no gap, but the limit must be set before
-  the switch. Production values: requests `50m`/`64Mi`, memory limit `512Mi`, CPU limit `500m`
-  (250m throttled the catch-up).
+  the switch. Production values: requests `50m`/`64Mi`, memory limit `512Mi`, CPU limit `1` (250m
+  throttled the catch-up; 500m still throttled the short WAL-archive bursts once in prod, which raised
+  `CPUThrottlingHigh` on the sidecar).
 - **The sidecar is injected into every instance pod** as a restartable init container named
   `plugin-barman-cloud`, so `kubectl top pod --containers` and resource reasoning must look at
   `initContainers`, not `spec.containers`.
@@ -344,7 +346,7 @@ TLS with the dev CA, 2-instance cluster. The same `poc.sh` gates were run in ord
 | WAL archived by the sidecar | `last_archived_wal` `…005` → `…007` |
 | Plugin base backup | `poc-plugin-s2gm2` completed, `method=plugin` |
 | `ScheduledBackup` | `method=plugin` + `pluginConfiguration` accepted |
-| Sidecar footprint | idle **15 MiB / 22m**; standby catching up **360 MiB / 500m** (limit `512Mi`/`500m`) |
+| Sidecar footprint | idle **15 MiB / 22m**; standby catching up **360 MiB / 500m** (then raised to `512Mi`/`1 CPU` in prod) |
 | Restore from latest plugin backup | `phase-a` + `phase-b` markers |
 | Restore across the switch (`targetTime` between the two runs) | only `phase-a` — the plugin read the in-tree base backup and replayed plugin-archived WAL |
 
@@ -363,7 +365,7 @@ are now encoded in `test/cnpg-barman/`:
 
 | Risk | Mitigation |
 | --- | --- |
-| Sidecar footprint degrades 8 GB nodes | Set `instanceSidecarConfiguration.resources` explicitly: requests 50m/64Mi, memory limit 512Mi, CPU limit 500m. 256Mi was OOMKilled during WAL catch-up; idle use is ~15Mi |
+| Sidecar footprint degrades 8 GB nodes | Set `instanceSidecarConfiguration.resources` explicitly: requests 50m/64Mi, memory limit 512Mi, CPU limit 1. 256Mi was OOMKilled during WAL catch-up; 500m throttled the archive bursts; idle use is ~15Mi |
 | WAL gap during migration | Take a base backup immediately before; verify `ContinuousArchiving=True` and a restore after |
 | RustFS incompatibility with barman 3.20.1 | Verified in the dev PoC; re-check against production RustFS before the switch |
 | Plugin chart supports only the latest plugin point release | Pin chart `0.9.0` (re-validated 2026-12-08); upgrade deliberately |

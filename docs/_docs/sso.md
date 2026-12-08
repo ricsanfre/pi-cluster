@@ -154,7 +154,7 @@ Using CloudNative-PG a, keycload database cluster can be created. See details on
           cpu: 50m
           memory: 64Mi
         limits:
-          cpu: 500m
+          cpu: "1"          # 500m throttles the short WAL-archive bursts
           memory: 512Mi
   ```
 
