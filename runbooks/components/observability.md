@@ -252,3 +252,55 @@ Rollback:
 
 1. Revert recent Loki config/image changes.
 2. Reconcile observability manifests and revalidate ingestion.
+
+## OBS-006 Prometheus TSDB Capacity and Cardinality
+
+<a id="runbook-obs-006"></a>
+Runbook ID: `OBS-006`
+Owner: Observability Platform
+Severity: `SEV-2`
+
+Objective: bring `prometheus_tsdb_head_series`, process memory and PVC usage back under control
+when Prometheus approaches its limit, without losing coverage.
+
+Procedure:
+
+1. Measure the pressure: head series, RSS against the container limit, and PVC usage.
+
+```bash
+PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy'
+$PROM/api/v1/query?query=sum(prometheus_tsdb_head_series)
+$PROM/api/v1/query?query=topk(10,count%20by%20(job)(%7B__name__%3D~%22.%2B%22%7D))
+$PROM/api/v1/query?query=kubelet_volume_stats_used_bytes{persistentvolumeclaim=~"prometheus-.*"}
+```
+
+2. Break the biggest job down by metric name, then check whether the repository actually reads those
+   families (`grep` the k3s mixins, alert rules and dashboards).
+
+```bash
+$PROM/api/v1/query?query=topk(15,count%20by%20(__name__)(%7B__name__%3D~%22.%2B%22%7D))
+```
+
+3. Remember the k3s shape: `kubeApiServer`/`kubeEtcd` ServiceMonitors are disabled and the **kubelet
+   endpoint serves the embedded control-plane metrics** (`apiserver_*` histograms, etcd client
+   latency). Drop unused families in the `k3s` component
+   (`platform/kube-prometheus-stack/app/components/k3s/values.yaml`), never by editing the cluster.
+
+4. Keep `retentionSize` below the PVC: it counts TSDB blocks only, and the WAL adds ~1.4 GB. With a
+   10 GiB PVC use `8GB`; raise it to `14GB` only when the PVC is expanded.
+
+5. Merge, then reconcile source and the HelmRelease Kustomization (source first).
+
+Verify:
+
+- `prometheus_tsdb_head_series` drops within minutes; RSS follows.
+- PVC usage falls only as blocks written before the change expire (≤ retention).
+- The k3s apiserver dashboard and the operational etcd/API queries still work
+  (`apiserver_request_duration_seconds_bucket`, `apiserver_request_sli_duration_seconds_bucket`,
+  `etcd_server_*`, `etcd_disk_*` were kept).
+- `prometheus_tsdb_compactions_failed_total` is flat and no `DiskFull` events appear.
+
+Rollback:
+
+1. Remove the `metricRelabelings` entries and reconcile; the series return on the next scrape.
+2. Revert `retentionSize`; note that PVC growth itself is not reversible.

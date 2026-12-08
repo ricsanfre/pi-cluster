@@ -9,6 +9,20 @@ defaultRules:
 # We'll only scrape kubelet, otherwise we'd get duplicate metrics.
 kubelet:
   enabled: true
+  serviceMonitor:
+    # Because the embedded control-plane metrics arrive through the kubelet
+    # endpoint, the apiserver/etcd histogram families below land in Prometheus
+    # as job="kubelet". Drop the high-cardinality ones that no rule or
+    # dashboard reads (~130k of the ~439k head series); keep
+    # apiserver_request_duration_seconds_* (operational health) and
+    # apiserver_request_sli_duration_seconds_* (k3s mixin rules/dashboard).
+    metricRelabelings:
+      - action: drop
+        sourceLabels: [__name__]
+        regex: apiserver_(watch_events_dispatch_duration_seconds|storage_list_duration_seconds|watch_list_duration_seconds|request_body_size_bytes|watch_cache_read_wait_seconds|watch_cache_initialization_duration_seconds|response_sizes|watch_events_sizes).*
+      - action: drop
+        sourceLabels: [__name__]
+        regex: etcd_request_duration_seconds.*
 # Kubernetes API server collects data from master nodes, while kubelet collects data from master and worker nodes
 # To not duplicate metrics we'll only scrape Kubelet
 kubeApiServer:

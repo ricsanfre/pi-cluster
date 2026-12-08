@@ -27,7 +27,9 @@ prometheus:
   prometheusSpec:
     # Retention data configuration
     retention: 14d
-    retentionSize: 50GB
+    # Guard must stay below the 10Gi PVC (blocks only; WAL adds ~1.4GB).
+    # Raise to 14GB when the PVC is expanded to 20Gi.
+    retentionSize: 8GB
     # Limit POD resources
     resources:
       requests:
