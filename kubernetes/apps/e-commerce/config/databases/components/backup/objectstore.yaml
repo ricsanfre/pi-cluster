@@ -1,0 +1,39 @@
+# Barman Cloud ObjectStore for the e-commerce PostgreSQL cluster (ADR 0013).
+#
+# Translates the former Cluster.spec.backup.barmanObjectStore one-to-one under
+# spec.configuration; retentionPolicy moves from the Cluster to the ObjectStore.
+# Prod-only component: dev has no RustFS endpoint or S3 credentials.
+#
+# The sidecar resources come from the dev PoC on the pinned plugin version
+# (v0.16.0): idle ~15Mi, 360Mi while restoring WAL on a restarted standby, so
+# 256Mi is not enough and 512Mi is the measured limit.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: postgres-ecommerce
+  namespace: databases
+spec:
+  retentionPolicy: "30d"
+  configuration:
+    destinationPath: s3://k3s-barman/postgres-ecommerce
+    endpointURL: https://${S3_SERVER}:9091
+    s3Credentials:
+      accessKeyId:
+        name: postgres-ecommerce-s3-secret
+        key: AWS_ACCESS_KEY_ID
+      secretAccessKey:
+        name: postgres-ecommerce-s3-secret
+        key: AWS_SECRET_ACCESS_KEY
+    data:
+      compression: bzip2
+    wal:
+      compression: bzip2
+      maxParallel: 8
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
