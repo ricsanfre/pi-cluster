@@ -1,8 +1,8 @@
 # CloudNativePG — E-commerce PostgreSQL scheduled base backup
 # Namespace: databases
-# Destination and credentials come from the Cluster's
-# spec.backup.barmanObjectStore (s3://k3s-barman/postgres-ecommerce).
-# Retention is the Cluster's backup.retentionPolicy (30d).
+# Destination and credentials come from the ObjectStore postgres-ecommerce
+# (s3://k3s-barman/postgres-ecommerce), read through the Barman Cloud plugin
+# (ADR 0013). Retention is the ObjectStore's retentionPolicy (30d).
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
@@ -13,7 +13,9 @@ spec:
   # CNPG cron format has six fields: seconds minutes hours dom month dow.
   # Staggered 15 minutes after the Keycloak backup.
   schedule: "0 45 2 * * *"
-  method: barmanObjectStore
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
   backupOwnerReference: self
   # Take a base backup as soon as Flux applies this, closing the current gap.
   immediate: true
