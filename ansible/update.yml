@@ -76,3 +76,7 @@
       # variable named reboot_required_file.
       # The reboot module will only work if that file exists and it is enforced
       # using ‘when: reboot_required_file.stat.exists’ Ansible condition.
+
+    - name: Keep only the running kernel and its predecessor
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/tasks/prune_old_kernels.yml"

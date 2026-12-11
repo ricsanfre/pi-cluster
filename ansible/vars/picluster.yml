@@ -25,6 +25,17 @@ k3s_kubelet_config: |
   kind: KubeletConfiguration
   shutdownGracePeriod: 30s
   shutdownGracePeriodCriticalPods: 10s
+  # Image cache housekeeping (CLUSTER-016). The defaults (85/80) only trigger
+  # when the disk is nearly full, so duplicate image digests accumulate on a
+  # 50 GB root: on 2026-12-11 the nodes sat at 78-81 % with 16-21 G of overlayfs
+  # snapshots. Prune earlier, and drop images unused for a week regardless of
+  # usage. Kubelet GC is the supported mechanism; `crictl rmi --prune` is not
+  # (it ignores the pinned label, containerd #9793).
+  # Takes effect when the k3s-agent is restarted, i.e. on the next node roll
+  # (CLUSTER-011 / CLUSTER-017).
+  imageGCHighThresholdPercent: 75
+  imageGCLowThresholdPercent: 70
+  imageMaximumGCAge: 168h
 
 
 # k3s server-config
