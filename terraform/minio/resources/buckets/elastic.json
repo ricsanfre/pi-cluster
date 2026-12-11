@@ -1,0 +1,6 @@
+{
+  "name": "k3s-elastic-snapshots",
+  "versioning": false,
+  "object_lock": false,
+  "description": "Elasticsearch snapshot repository storage"
+}
