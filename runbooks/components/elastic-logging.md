@@ -254,8 +254,17 @@ curl -sk -u "elastic:$ES_PW" "$ES/_cat/recovery/restored-fluentd-kube-system?v"
    over or removed first), or repoint the consumer.
 3. Delete the temporary index: `DELETE restored-<index>`.
 
-For a data stream, restore the backing indices the same way, then follow the rollover procedure
-above (`remove_backing_index` → `_rollover`) or reindex from the restored index.
+For a data stream, restore the **backing index**, not the stream: `rename_pattern` turns
+`.ds-<stream>-<date>-<gen>` into a regular index detached from the stream (verified on 8.19 with
+`logs-generic.otel-default`: the copy came back as `restored-.ds-…`, `_data_stream/_stats` still
+showed the original single backing index, and the document count matched the source at the
+snapshot's `end_time`). Restoring the data stream itself is refused while the stream exists, and
+`rename_pattern` does not apply to streams, so a full-stream recovery needs a fresh cluster or
+deleting the stream first.
+
+The restored count is a point-in-time value: compare it with `_count` filtered by
+`{"range":{"@timestamp":{"lte":"<snapshot end_time>"}}}`, not with the live `_count`, which keeps
+growing after the snapshot.
 
 Verify:
 
