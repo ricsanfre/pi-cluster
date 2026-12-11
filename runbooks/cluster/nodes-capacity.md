@@ -488,10 +488,20 @@ k3s_kubelet_config: |
   imageMaximumGCAge: 168h
 ```
 
-   **Applied 2026-12-11** with these values, after the nodes reached 78-81 % (hp-1..3) and node5
-   67 %. It takes effect when `k3s-agent` restarts, i.e. on the next node roll. Until then the
-   one-off `crictl rmi --prune` used that day is the only reclaim — do not schedule it: on a node
-   holding pinned images it removes them (see Key facts).
+   **In Git since 2026-12-11** with these values, after the nodes reached 78-81 % (hp-1..3) and
+   node5 67 %. The live values stay at 85/80/`imageMaximumGCAge: 0s` until `k3s-agent` restarts:
+   `tasks/os_patch_node.yml` now renders `/etc/rancher/k3s/kubelet.config` before the reboot check,
+   so a **reboot-requiring** patch applies it; when the patch needs no reboot the file is updated
+   but kubelet keeps the old settings until the next agent restart (no runtime restart is forced on
+   a live node — `CLUSTER-011`). Check with:
+
+   ```bash
+   kubectl get --raw "/api/v1/nodes/<node>/proxy/configz" \
+     | jq '.kubeletconfig | {imageGCHighThresholdPercent,imageGCLowThresholdPercent,imageMaximumGCAge}'
+   ```
+
+   Until then the one-off `crictl rmi --prune` used that day is the only reclaim — do not schedule
+   it: on a node holding pinned images it removes them (see Key facts).
 
 Kubelet then prunes on its own schedule and honours pins and in-use images.
 
@@ -608,6 +618,9 @@ Procedure:
    - drain **only if** `/var/run/reboot-required` exists, then reboot; k3s bundles kubelet and
      containerd, so a reboot-free apt upgrade cannot disrupt the pod runtime and the pods stay in place;
    - `kubectl wait --for=condition=Ready` then uncordon before the next node;
+   - render `/etc/rancher/k3s/kubelet.config` from `ansible/vars/picluster.yml` before the reboot
+     check (image GC thresholds, `CLUSTER-016`); a reboot-requiring patch applies it, otherwise the
+     change waits for the next `k3s-agent` restart;
    - prune old kernels: keep the running kernel and its predecessor, purge the rest
      (`ansible/tasks/prune_old_kernels.yml`, flavour-aware, never the running one). Ubuntu leaves
      kernels behind — node5 had 11 versions (2.3 GB) on 2026-12-11 because unattended-upgrades
