@@ -31,8 +31,8 @@ k3s_kubelet_config: |
   # snapshots. Prune earlier, and drop images unused for a week regardless of
   # usage. Kubelet GC is the supported mechanism; `crictl rmi --prune` is not
   # (it ignores the pinned label, containerd #9793).
-  # Takes effect when the k3s-agent is restarted, i.e. on the next node roll
-  # (CLUSTER-011 / CLUSTER-017).
+  # Takes effect when k3s-agent starts, so apply it as a deliberate per-node
+  # rollout (CLUSTER-016), never from the OS patch play.
   imageGCHighThresholdPercent: 75
   imageGCLowThresholdPercent: 70
   imageMaximumGCAge: 168h
