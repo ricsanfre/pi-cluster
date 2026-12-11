@@ -8,3 +8,4 @@ resources:
 components:
   - ../../components/route
   - ../../components/istio
+  - ../../components/snapshots
