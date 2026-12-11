@@ -628,7 +628,7 @@ and tuned with the `snapshot_*` variables in `variables.tf`.
 | Bucket | `k3s-elastic-snapshots` in RustFS, prefix `snapshots` (declared in `terraform/minio/resources/`) |
 | Endpoint | `https://object-store.homelab.ricsanfre.com:9091`, path-style access |
 | SLM policy | `k3s-daily`: `0 30 2 * * ?` (daily 02:30 UTC), `expire_after 30d`, min 7 / max 30 |
-| Contents | application indices (`fluentd-*`, `fluentbit-*`, …); hidden system indices excluded |
+| Contents | application indices (`fluentd-*`, `fluentbit-*`, …) and the `logs-generic.otel-default` data stream |
 {: .table .border-dark }
 
 The repository definition contains **no credentials**. External Secrets syncs Vault
