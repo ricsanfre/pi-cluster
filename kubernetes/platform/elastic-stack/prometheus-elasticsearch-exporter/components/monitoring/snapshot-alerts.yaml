@@ -1,0 +1,60 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: elasticsearch-snapshot-alerts
+  labels:
+    prometheus: k8s
+spec:
+  groups:
+  - name: elasticsearch-snapshots.rules
+    rules:
+    - alert: ElasticsearchSnapshotRepositoryMissing
+      expr: absent(elasticsearch_snapshot_stats_number_of_snapshots{repository="k3s-elastic-snapshots"})
+      for: 24h
+      labels:
+        severity: critical
+      annotations:
+        summary: "No Elasticsearch snapshots are being reported"
+        description: >-
+          The exporter reports no snapshots for repository k3s-elastic-snapshots.
+          Either the repository is not registered, or the snapshots collector is
+          disabled. Without snapshots there is no restore path: a corrupt volume
+          or a bad mapping means data loss.
+
+    - alert: ElasticsearchSnapshotStale
+      expr: >-
+        (time() - elasticsearch_snapshot_stats_latest_snapshot_timestamp_seconds{repository="k3s-elastic-snapshots"})
+        > 36 * 3600
+      for: 1h
+      labels:
+        severity: warning
+      annotations:
+        summary: "Latest Elasticsearch snapshot is older than 36h"
+        description: >-
+          The most recent successful snapshot is {{ $value | humanizeDuration }} old.
+          The SLM policy k3s-daily runs at 02:30 UTC; check the SLM history in
+          Kibana (Stack Management > Snapshot and Restore) or the RustFS bucket.
+
+    - alert: ElasticsearchSnapshotFailed
+      expr: elasticsearch_snapshot_stats_snapshot_number_of_failures{repository="k3s-elastic-snapshots"} > 0
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: "Elasticsearch snapshot {{ $labels.version }} recorded failures"
+        description: >-
+          The last snapshot recorded {{ $value }} failure(s). Check the ES log
+          for `repository_exception` and the RustFS availability.
+
+    - alert: ElasticsearchSlmPolicyFailing
+      expr: increase(elasticsearch_slm_stats_snapshots_failed_total{policy="k3s-daily"}[6h]) > 0
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: "SLM policy k3s-daily has failed snapshots"
+        description: >-
+          {{ $value }} SLM snapshot attempt(s) failed in the last 6h. The policy
+          keeps retrying; a persistent failure is usually credentials, the S3
+          endpoint, or the bucket policy.

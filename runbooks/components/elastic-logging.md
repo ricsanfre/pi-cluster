@@ -211,3 +211,72 @@ Rollback / caveats:
   attachment tickets conflict.
 - Deleting the PVC (fresh volume) is the last resort and loses all ES data; prefer the fsck and the
   shard cleanup.
+
+### Restore from a snapshot
+
+Snapshots live in the RustFS bucket `k3s-elastic-snapshots`, registered in Elasticsearch as the
+repository of the same name and managed by the `k3s-daily` SLM policy
+(`terraform/elastic/snapshot.tf`). Credentials are in the ES keystore (`s3.client.default.*`),
+synced from Vault `secret/s3/elastic` through the `es-s3-snapshot-settings` Secret.
+
+Read the admin password from the ECK secret without echoing it:
+
+```bash
+ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
+ES=https://elasticsearch.homelab.ricsanfre.com
+
+# repository health and available snapshots
+curl -sk -u "elastic:$ES_PW" "$ES/_snapshot/_all"
+curl -sk -u "elastic:$ES_PW" "$ES/_snapshot/k3s-elastic-snapshots/_all"
+
+# re-verify the repository after a credential or endpoint change
+curl -sk -u "elastic:$ES_PW" -X POST "$ES/_snapshot/k3s-elastic-snapshots/_verify"
+```
+
+Restore **one index at a time into a temporary name** — never over the live index:
+
+```bash
+SNAP=k3s-snap-2026.12.12-000000001   # from the _all listing
+curl -sk -u "elastic:$ES_PW" -H 'Content-Type: application/json' \
+  -X POST "$ES/_snapshot/k3s-elastic-snapshots/$SNAP/_restore" \
+  -d '{"indices":"fluentd-kube-system",
+       "rename_pattern":"(.+)","rename_replacement":"restored-$1",
+       "include_global_state":false}'
+
+# progress: wait for the shards to reach a terminal state
+curl -sk -u "elastic:$ES_PW" "$ES/_recovery?active_only=true"
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/recovery/restored-fluentd-kube-system?v"
+```
+
+1. Compare `_cat/count/restored-<index>` (or `_cat/indices`) with the source index.
+2. If the data is what you need, either reindex into the live index
+   (`POST _reindex {"source":{"index":"restored-X"},"dest":{"index":"X"}}` with the target rolled
+   over or removed first), or repoint the consumer.
+3. Delete the temporary index: `DELETE restored-<index>`.
+
+For a data stream, restore the backing indices the same way, then follow the rollover procedure
+above (`remove_backing_index` → `_rollover`) or reindex from the restored index.
+
+Verify:
+
+```bash
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/restored-*?v"
+curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?pretty"
+```
+
+Rollback / caveats:
+
+- A snapshot **cannot** be restored over an open index with the same name. Use `rename_pattern`
+  (as above) or close/delete the target first.
+- System indices (`.security`, `.kibana`) are **not** in the snapshots. Elasticsearch users and
+  roles come from Terraform/Vault; Kibana saved objects are provisioned from code.
+- The snapshot carries data and index metadata, not ILM state: a restored index does not resume
+  its lifecycle until it is attached to a policy again.
+- `include_global_state` is `false` in the policy. A whole-cluster restore would also need cluster
+  settings, templates and pipelines, which are managed in Git.
+- If the repository is missing after a rebuild, reconcile the ExternalSecret and the
+  `secureSettings` patch (`kubernetes/platform/elastic-stack/app/components/snapshots/`) before
+  attempting a restore.
+- A restored index keeps the settings of the snapshot; a mapping or analysis change made after the
+  snapshot is not present in the copy.
+

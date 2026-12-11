@@ -2,7 +2,7 @@
 title: Log Analytics (Elasticsearch and Kibana)
 permalink: /docs/elasticsearch/
 description: How to deploy Elasticsearch and Kibana in our Pi Kubernetes cluster.
-last_modified_at: "27-03-2026"
+last_modified_at: "11-12-2026"
 
 ---
 
@@ -612,6 +612,46 @@ JSON schema and examples are documented in [`terraform/elastic/JSON_FORMAT_GUIDE
 - `templates/*.json`
 - `dataviews/*.json`
 
+#### Snapshot repository and SLM policy
+
+Index content is not covered by the Longhorn or Velero backups: those are block-level and
+Kubernetes-object backups, and neither can repair a corrupt Lucene shard. The snapshot repository is
+the restore path for index data.
+
+Unlike roles, users, ILM policies and templates, these two resources are not JSON-driven: they are
+declared in HCL in [`terraform/elastic/snapshot.tf`]({{ site.github.repository_url }}/blob/master/terraform/elastic/snapshot.tf)
+and tuned with the `snapshot_*` variables in `variables.tf`.
+
+| Component | Value |
+| --- | --- |
+| Repository | `k3s-elastic-snapshots` |
+| Bucket | `k3s-elastic-snapshots` in RustFS, prefix `snapshots` (declared in `terraform/minio/resources/`) |
+| Endpoint | `object-store.homelab.ricsanfre.com:9091`, path-style access |
+| SLM policy | `k3s-daily`: `0 30 2 * * ?` (daily 02:30 UTC), `expire_after 30d`, min 7 / max 30 |
+| Contents | application indices (`fluentd-*`, `fluentbit-*`, …); hidden system indices excluded |
+{: .table .border-dark }
+
+The repository definition contains **no credentials**. External Secrets syncs Vault
+`secret/s3/elastic` into the `es-s3-snapshot-settings` Secret, whose keys are Elasticsearch keystore
+settings (`s3.client.default.access_key` / `s3.client.default.secret_key`), and ECK loads that Secret
+through `spec.secureSettings`
+(`kubernetes/platform/elastic-stack/app/components/snapshots/`). The node also sets
+`s3.client.default.region: eu-west-1`, matching the region the S3 bucket is created with.
+
+The module therefore does not read the S3 secret through the Vault provider, and nothing sensitive
+is stored in the Elasticsearch cluster metadata. `verify = true` makes the apply call the ES verify
+API, which exercises the endpoint, the keystore and the bucket policy in one step, instead of
+discovering a misconfiguration on the first scheduled run.
+
+{{site.data.alerts.note}}
+Hidden system indices are not part of the snapshot, so Kibana saved objects (`.kibana`) are not
+backed up. Dashboards are provisioned from code and Elasticsearch users/roles come from Terraform
+and Vault, so this is deliberate.
+{{site.data.alerts.end}}
+
+The operational procedure (list snapshots, restore an index into a temporary name, verify) is in
+[runbook `ELASTIC-001`](https://github.com/ricsanfre/pi-cluster/blob/master/runbooks/components/elastic-logging.md#runbook-elastic-001).
+
 #### Vault Provider
 
 The module authenticates to Vault using the [hashicorp/vault provider (OpenTofu Registry)](https://search.opentofu.org/provider/hashicorp/vault/latest) and supports two execution modes:
@@ -760,6 +800,27 @@ elasticsearch_breakers_estimated_size_bytes{breaker="model_inference",cluster="e
 ...
 ```
 
+#### Snapshot metrics and alerts
+
+The exporter **disables** the snapshot and SLM collectors by default (v1.11.0), so the metrics and
+the alerts below only exist when they are enabled:
+
+```yaml
+extraArgs:
+  - --collector.snapshots
+  - --collector.slm
+```
+
+`PrometheusRule` `elasticsearch-snapshot-alerts`, shipped by the exporter's `components/monitoring`:
+
+| Alert | Expression | Severity |
+| --- | --- | --- |
+| `ElasticsearchSnapshotRepositoryMissing` | `absent(elasticsearch_snapshot_stats_number_of_snapshots{repository="k3s-elastic-snapshots"})` for 24h | critical |
+| `ElasticsearchSnapshotStale` | latest snapshot timestamp older than 36h | warning |
+| `ElasticsearchSnapshotFailed` | `elasticsearch_snapshot_stats_snapshot_number_of_failures > 0` | warning |
+| `ElasticsearchSlmPolicyFailing` | `increase(elasticsearch_slm_stats_snapshots_failed_total{policy="k3s-daily"}[6h]) > 0` | warning |
+{: .table .border-dark }
+
 #### Integration with Kube-prom-stack
 
 Providing `serviceMonitor.enabled: true` to the helm chart `values.yaml` file, corresponding Prometheus Operator's resource, `ServiceMonitor`, so Kube-Prometheus-Stack can automatically start scraping metrics form this endpoint
@@ -785,3 +846,4 @@ spec:
       dashboards: grafana
   url: https://raw.githubusercontent.com/prometheus-community/elasticsearch_exporter/master/elasticsearch-mixin/compiled/dashboards/cluster.json
 ```
+

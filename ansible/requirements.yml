@@ -21,7 +21,7 @@ roles:
   - name: ricsanfre.minio
     version: v1.1.15
   - name: ricsanfre.rustfs
-    version: v1.0.0
+    version: v1.1.0
   - name: ricsanfre.backup
     version: v1.1.6
   - name: ricsanfre.vault

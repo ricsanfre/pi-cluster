@@ -3,6 +3,7 @@ kind: Component
 
 resources:
   - grafana-dashboards.yaml
+  - snapshot-alerts.yaml
 
 configMapGenerator:
   - name: prometheus-elasticsearch-exporter-helm-values

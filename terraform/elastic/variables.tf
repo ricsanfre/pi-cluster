@@ -132,3 +132,41 @@ variable "dataviews_directory" {
   description = "Directory path containing Kibana data view JSON files (relative to root module)"
   default     = "resources/dataviews"
 }
+
+# Snapshot repository (RustFS/S3)
+
+variable "snapshot_repository_name" {
+  type        = string
+  description = "Name of the Elasticsearch snapshot repository"
+  default     = "k3s-elastic-snapshots"
+}
+
+variable "snapshot_bucket" {
+  type        = string
+  description = "S3 bucket holding the snapshots (created by terraform/minio)"
+  default     = "k3s-elastic-snapshots"
+}
+
+variable "snapshot_base_path" {
+  type        = string
+  description = "Prefix inside the bucket where snapshots are written"
+  default     = "snapshots"
+}
+
+variable "snapshot_endpoint" {
+  type        = string
+  description = "S3 endpoint for the snapshot repository client (host:port, no scheme)"
+  default     = "object-store.homelab.ricsanfre.com:9091"
+}
+
+variable "snapshot_expire_after" {
+  type        = string
+  description = "SLM retention: delete snapshots older than this period"
+  default     = "30d"
+}
+
+variable "snapshot_slm_policy" {
+  type        = string
+  description = "Name of the SLM policy managing the snapshots"
+  default     = "k3s-daily"
+}
