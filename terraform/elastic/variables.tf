@@ -155,8 +155,8 @@ variable "snapshot_base_path" {
 
 variable "snapshot_endpoint" {
   type        = string
-  description = "S3 endpoint for the snapshot repository client (host:port, no scheme)"
-  default     = "object-store.homelab.ricsanfre.com:9091"
+  description = "S3 endpoint URL for the snapshot repository client (http:// or https://, host:port)"
+  default     = "https://object-store.homelab.ricsanfre.com:9091"
 }
 
 variable "snapshot_expire_after" {
