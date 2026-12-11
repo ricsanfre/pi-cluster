@@ -321,8 +321,32 @@
 
   roles:
     - role: ricsanfre.rustfs
+      # Advertised S3 region (RUSTFS_REGION). Must match the region used by
+      # Terraform: a CreateBucket with a different LocationConstraint is
+      # rejected with InvalidLocationConstraint.
+      rustfs_region: "{{ rustfs_site_region }}"
 
   post_tasks:
+    - name: Read the RustFS environment file
+      ansible.builtin.slurp:
+        src: /etc/rustfs/rustfs.conf
+      register: rustfs_envfile
+      when: rustfs_install_server | default(true)
+
+    - name: Assert the announced S3 region matches rustfs_site_region
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('RUSTFS_REGION="' ~ rustfs_site_region ~ '"')
+            in (rustfs_envfile.content | b64decode)
+        fail_msg: >-
+          RUSTFS_REGION is not rendered as {{ rustfs_site_region }} in
+          /etc/rustfs/rustfs.conf. Without it the server runs on the RustFS
+          default (us-east-1) and rejects bucket creation with
+          InvalidLocationConstraint. Check the rustfs_region role variable.
+        success_msg: "RUSTFS_REGION={{ rustfs_site_region }} is rendered"
+      when: rustfs_install_server | default(true)
+
     - name: Display RustFS installation information
       ansible.builtin.debug:
         msg: |
