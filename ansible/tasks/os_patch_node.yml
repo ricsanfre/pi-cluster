@@ -35,38 +35,10 @@
     upgrade: "{{ os_patch_apt_upgrade }}"
     autoremove: false
 
-# k3s writes /etc/rancher/k3s/kubelet.config from ansible/vars/picluster.yml
-# (image GC thresholds), but only reads it when k3s-agent starts. Refresh it
-# here so a reboot-requiring patch applies the current settings; without a
-# reboot pending, the new values wait for the next agent restart (no runtime
-# restart is forced on a live node — CLUSTER-011).
-- name: Load the cluster settings
-  ansible.builtin.include_vars:
-    file: "{{ playbook_dir }}/vars/picluster.yml"
-
-- name: Render the kubelet configuration
-  ansible.builtin.copy:
-    content: "{{ k3s_kubelet_config }}"
-    dest: /etc/rancher/k3s/kubelet.config
-    owner: root
-    group: root
-    mode: "0644"
-  register: os_patch_kubelet_config
-  when: k3s_kubelet_config | length > 0
-
 - name: Check whether a reboot is required on {{ inventory_hostname }}
   ansible.builtin.stat:
     path: /var/run/reboot-required
   register: os_patch_reboot_required
-
-- name: Note a kubelet configuration change that is not applied yet
-  ansible.builtin.debug:
-    msg: >-
-      kubelet.config changed on {{ inventory_hostname }} but no reboot is required;
-      the new settings take effect on the next k3s-agent restart.
-  when:
-    - os_patch_kubelet_config is changed
-    - not os_patch_reboot_required.stat.exists
 
 # Drain only when the node is about to reboot. The drain also cordons, which is
 # already done; this avoids the eviction entirely when the upgrade is reboot-free.
