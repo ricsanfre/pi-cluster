@@ -46,15 +46,3 @@ spec:
         description: >-
           The last snapshot recorded {{ $value }} failure(s). Check the ES log
           for `repository_exception` and the RustFS availability.
-
-    - alert: ElasticsearchSlmPolicyFailing
-      expr: increase(elasticsearch_slm_stats_snapshots_failed_total{policy="k3s-daily"}[6h]) > 0
-      for: 10m
-      labels:
-        severity: warning
-      annotations:
-        summary: "SLM policy k3s-daily has failed snapshots"
-        description: >-
-          {{ $value }} SLM snapshot attempt(s) failed in the last 6h. The policy
-          keeps retrying; a persistent failure is usually credentials, the S3
-          endpoint, or the bucket policy.
