@@ -15,6 +15,10 @@ resource "elasticstack_elasticsearch_snapshot_repository" "k3s_snapshots" {
   # Calls the ES verify API, which exercises the whole S3 client (endpoint,
   # keystore credentials, bucket policy). A misconfiguration fails the apply
   # instead of the first SLM run.
+  #
+  # endpoint is a full URL: the provider validates the scheme and Elasticsearch
+  # only falls back to the `protocol` client setting when the endpoint is not a
+  # proper http:// or https:// URI (S3ClientSettings).
   verify = true
 
   s3 {
