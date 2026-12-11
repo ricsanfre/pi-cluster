@@ -54,8 +54,9 @@ k3s_server_config:
   disable-helm-controller: true
   # Disable kube-proxy (using cilium kube-proxy replacement)
   disable-kube-proxy: true
-  # Enabling Embedded Registry Mirror (Spegel)
-  embedded-registry: true
+  # Embedded Registry Mirror (Spegel) disabled temporarily: k3s <= 1.37.3 cold-boot leak/instability
+  # (k3s #12400, #14617/#15119). Re-enable after upgrading to a release that contains the fix.
+  embedded-registry: false
   # TLS config
   tls-san:
     - "{{ k3s_api_vip }}"  # IP to HAProxy
