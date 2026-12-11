@@ -13,9 +13,7 @@ extraEnvSecrets:
 es:
   uri: http://efk-es-http:9200
 
-# The chart already passes --collector.snapshots in its default command
-# (repeating it crashes the exporter: "flag 'collector.snapshots' cannot be
-# repeated"). The SLM collector is the one that must be added explicitly, so
-# that elasticsearch_slm_stats_* exists for the SLM failure alert.
-extraArgs:
-  - --collector.slm
+# No extraArgs: the chart's default command already enables --collector.snapshots,
+# and the SLM collector is deliberately not enabled. SLM stats need the manage_slm
+# privilege, which also allows executing and deleting snapshots - not a privilege
+# to give a monitoring account. A failing SLM policy shows up as a stale snapshot.

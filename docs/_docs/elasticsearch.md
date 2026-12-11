@@ -802,13 +802,11 @@ elasticsearch_breakers_estimated_size_bytes{breaker="model_inference",cluster="e
 
 #### Snapshot metrics and alerts
 
-The chart enables the snapshot collector by default; the SLM collector is not in its default
-command and is added explicitly, so that `elasticsearch_slm_stats_*` exists for the failure alert:
-
-```yaml
-extraArgs:
-  - --collector.slm
-```
+The chart's default command already enables the snapshots collector, so
+`elasticsearch_snapshot_stats_*` exist as soon as a repository does. The SLM collector is
+deliberately **not** enabled: its metrics require the `manage_slm` privilege, which also allows
+executing and deleting snapshots — not something a monitoring account should hold. A failing SLM
+policy is visible as a stale snapshot instead.
 
 `PrometheusRule` `elasticsearch-snapshot-alerts`, shipped by the exporter's `components/monitoring`:
 
@@ -817,7 +815,6 @@ extraArgs:
 | `ElasticsearchSnapshotRepositoryMissing` | `absent(elasticsearch_snapshot_stats_number_of_snapshots{repository="k3s-elastic-snapshots"})` for 24h | critical |
 | `ElasticsearchSnapshotStale` | latest snapshot timestamp older than 36h | warning |
 | `ElasticsearchSnapshotFailed` | `elasticsearch_snapshot_stats_snapshot_number_of_failures > 0` | warning |
-| `ElasticsearchSlmPolicyFailing` | `increase(elasticsearch_slm_stats_snapshots_failed_total{policy="k3s-daily"}[6h]) > 0` | warning |
 {: .table .border-dark }
 
 #### Integration with Kube-prom-stack

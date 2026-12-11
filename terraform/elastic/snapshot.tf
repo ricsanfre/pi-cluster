@@ -40,10 +40,12 @@ resource "elasticstack_elasticsearch_snapshot_lifecycle" "daily" {
   snapshot_name = "<k3s-snap-{now/d}>"
 
   # Application indices only: fluentd/fluent-bit write plain indices
-  # (fluentd-*, fluentbit-*), not data streams. The default expand_wildcards
-  # (open) keeps hidden system indices out, so a restore does not need feature
-  # states. Kibana saved objects are therefore not backed up.
+  # (fluentd-*, fluentbit-*), not hidden data-stream backing indices.
+  # expand_wildcards is set explicitly because the SLM default is open,hidden,
+  # which would drag in the system indices (.security, .kibana*, .ds-ilm-history*)
+  # and make a blanket restore fail on feature states.
   indices              = ["*"]
+  expand_wildcards     = "open"
   include_global_state = false
 
   expire_after = var.snapshot_expire_after
