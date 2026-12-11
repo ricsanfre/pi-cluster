@@ -13,9 +13,9 @@ extraEnvSecrets:
 es:
   uri: http://efk-es-http:9200
 
-# Snapshot and SLM collectors are disabled by default in the exporter (v1.11.0).
-# Without them no elasticsearch_snapshot_stats_*/elasticsearch_slm_stats_* series
-# exist and the snapshot alerts in components/monitoring can never fire.
+# The chart already passes --collector.snapshots in its default command
+# (repeating it crashes the exporter: "flag 'collector.snapshots' cannot be
+# repeated"). The SLM collector is the one that must be added explicitly, so
+# that elasticsearch_slm_stats_* exists for the SLM failure alert.
 extraArgs:
-  - --collector.snapshots
   - --collector.slm

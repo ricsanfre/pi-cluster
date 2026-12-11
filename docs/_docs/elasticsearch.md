@@ -802,12 +802,11 @@ elasticsearch_breakers_estimated_size_bytes{breaker="model_inference",cluster="e
 
 #### Snapshot metrics and alerts
 
-The exporter **disables** the snapshot and SLM collectors by default (v1.11.0), so the metrics and
-the alerts below only exist when they are enabled:
+The chart enables the snapshot collector by default; the SLM collector is not in its default
+command and is added explicitly, so that `elasticsearch_slm_stats_*` exists for the failure alert:
 
 ```yaml
 extraArgs:
-  - --collector.snapshots
   - --collector.slm
 ```
 
