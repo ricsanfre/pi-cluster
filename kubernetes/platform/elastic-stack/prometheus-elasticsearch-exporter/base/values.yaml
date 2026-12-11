@@ -12,3 +12,10 @@ extraEnvSecrets:
 # Elastic search URI
 es:
   uri: http://efk-es-http:9200
+
+# Snapshot and SLM collectors are disabled by default in the exporter (v1.11.0).
+# Without them no elasticsearch_snapshot_stats_*/elasticsearch_slm_stats_* series
+# exist and the snapshot alerts in components/monitoring can never fire.
+extraArgs:
+  - --collector.snapshots
+  - --collector.slm
