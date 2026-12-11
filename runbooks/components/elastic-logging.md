@@ -103,3 +103,111 @@ Notes:
 - After the cluster returns green, Kibana starts again (it requires its system indices green).
 - Do not run `elasticsearch-shard remove-corrupted-data` unless partial recovery is worth stopping
   Elasticsearch; it is a last resort when no snapshot exists.
+
+### Corrupted ext4 on the Longhorn data volume (`fsck`)
+
+Symptom: the ES pod is stuck in `Init` and the kubelet reports:
+
+```
+MountVolume.MountDevice failed ... 'fsck' found errors on device /dev/longhorn/<pvc> ...
+Directory inode ... directory corrupted
+UNEXPECTED INCONSISTENCY; RUN fsck MANUALLY.
+```
+
+The Longhorn volume can be `attached`/`healthy` (the block device is fine) while the **ext4**
+filesystem on it is corrupt. The CSI's automatic `fsck -a` cannot fix it, so the volume never
+mounts. Do not delete the volume while there may be recoverable data; this procedure runs a manual
+fsck and then the corrupt-shard cleanup above.
+
+Preconditions:
+
+- Elasticsearch is down for the duration; the ES StatefulSet and the ECK operator must not
+  reconcile.
+- The volume is not mounted on the node.
+- There is no snapshot repository (check `_snapshot/_all`); if there is one, prefer a restore.
+
+Procedure:
+
+1. Stop reconciliation and the pod. The ECK operator is a StatefulSet in the `elastic` namespace;
+   scale it and the ES StatefulSet to 0.
+
+```bash
+kubectl -n elastic scale sts elastic-operator --replicas=0
+kubectl -n elastic scale sts efk-es-default --replicas=0
+# wait for the pod gone and the Longhorn volume detached
+kubectl -n longhorn-system get volumes.longhorn.io <volume> \
+  -o jsonpath='{.status.state}{"\n"}'
+```
+
+2. Attach the volume to a node for the fsck. A plain `spec.nodeID` patch is overridden by the
+   Longhorn **attachment-ticket** controller ("no matching attachment ticket"); create a
+   `VolumeAttachment` with a manual `csi-attacher` ticket instead (name = the volume):
+
+```bash
+kubectl -n longhorn-system apply -f - <<'EOF'
+apiVersion: longhorn.io/v1beta2
+kind: VolumeAttachment
+metadata:
+  name: <volume>
+  namespace: longhorn-system
+spec:
+  volume: <volume>
+  attachmentTickets:
+    csi-manual-fsck:
+      generation: 0
+      id: csi-manual-fsck
+      nodeID: <node>
+      parameters:
+        disableFrontend: "false"
+        lastAttachedBy: ""
+      type: csi-attacher
+EOF
+# wait until attached; the device must be unmounted on the node
+kubectl -n longhorn-system get volumes.longhorn.io <volume> \
+  -o jsonpath='{.status.state} {.status.currentNodeID}{"\n"}'
+ssh <node> 'mount | grep <volume> || true'
+```
+
+3. Run the fsck on the raw Longhorn device (unmounted, no consumer attached).
+
+```bash
+ssh <node> 'sudo fsck.ext4 -f -y /dev/longhorn/<volume>'
+```
+
+`fsck` returns 1 when it corrected errors ("FILE SYSTEM WAS MODIFIED"); uncorrected errors mean stop
+and assess the data loss.
+
+4. Detach and restore. Delete the manual `VolumeAttachment`; if it hangs on the `longhorn.io`
+   finalizer, remove the finalizer so the volume detaches, then scale the StatefulSets back.
+
+```bash
+kubectl -n longhorn-system delete volumeattachment.longhorn.io <volume>
+# if it is stuck Terminating with the longhorn.io finalizer:
+kubectl -n longhorn-system patch volumeattachment.longhorn.io <volume> \
+  --type merge -p '{"metadata":{"finalizers":[]}}'
+# wait for detached, then:
+kubectl -n elastic scale sts efk-es-default --replicas=1
+kubectl -n elastic scale sts elastic-operator --replicas=1
+```
+
+5. After ES starts, the ext4 may be clean but **Lucene shards may still be corrupt** (the ES log
+   shows `failed recovery`). Follow "Corrupt primary shards" above (rollover →
+   `remove_backing_index` → delete) until the cluster is green.
+
+Verify:
+
+```bash
+kubectl -n elastic get pod efk-es-default-0
+kubectl -n elastic get elasticsearch efk -o jsonpath='{.status.phase} {.status.health}{"\n"}'
+kubectl -n elastic get pods | grep -E 'efk-es|efk-kb|elastic-operator'
+```
+
+Rollback / caveats:
+
+- **`fsck -y` can delete files**; without a snapshot the corrupt data is already lost. Take a
+  Longhorn snapshot/backup first if the volume has any recoverable data.
+- Do not run the fsck while the device is mounted or a consumer is attached.
+- Remove the manual `VolumeAttachment` before the CSI attaches the volume to the pod, otherwise the
+  attachment tickets conflict.
+- Deleting the PVC (fresh volume) is the last resort and loses all ES data; prefer the fsck and the
+  shard cleanup.

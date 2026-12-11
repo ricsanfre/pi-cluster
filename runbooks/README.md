@@ -184,7 +184,7 @@ References:
 
 #### Elastic and Logging
 
-- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards / data-stream write-index recovery
+- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards/data-stream recovery and ext4 `fsck` on a Longhorn volume
 - `ELASTIC-002` Kibana Unavailability Triage
 - `ELASTIC-003` Fluent Bit and Fluentd Ingestion Failure
 - `ELASTIC-004` ILM and Index Template Drift Recovery
