@@ -69,6 +69,13 @@ kubectl drain <node-name> --ignore-daemonsets --delete-emptydir-data --grace-per
 ```
 
 3. Perform host maintenance (kernel patch, reboot, disk ops, etc.).
+
+> **Longhorn volumes (iSCSI) — do not restart the runtime with volumes attached.** Restarting
+> `k3s-agent`/containerd (or rebooting) kills the node's Longhorn `instance-manager`/engine, which
+> serves the volume's iSCSI target. The local consumer then blocks in I/O for the open-iscsi
+> `replacement_timeout` (120 s) and the node can wedge (SSH banner timeout, kubelet `10250`
+> refused). Drain and confirm the Longhorn volumes are detached before touching the runtime. If the
+> node stalls, use the "Worker node hang: Longhorn iSCSI consumer stall" section in `CLUSTER-014`.
 4. Bring node back and uncordon.
 
 ```bash
@@ -303,6 +310,31 @@ whole cluster appeared unreachable. `node3` reported `throttled=0x50005`; after 
 `node3` and `node4` all showed under-voltage history while `node5` was clean. Power-cycling `node2` and
 `node4` while leaving `node3` running restored quorum and the VIP moved to `node3`. Flux re-converged
 unaided. Follow-up: power delivery on the three control-plane Pis.
+
+### Worker node hang: Longhorn iSCSI consumer stall
+
+This is a **different** failure from the control-plane/etcd hang above: the API and quorum are
+healthy, but a **worker** node with an attached Longhorn volume stalls when its local
+`instance-manager`/engine (the iSCSI target) restarts.
+
+- **Mechanism:** Longhorn v1 attaches the engine on the consumer's node; the engine's `tgtd` runs in
+  the `instance-manager` pod (pod IP). When that pod/engine restarts, the target IP changes and the
+  open-iscsi initiator cannot reconnect; it blocks I/O for `node.session.timeo.replacement_timeout`
+  (120 s, open-iscsi default — **not** managed by Longhorn; see longhorn/longhorn#8382). The node
+  stalls until the initiator gives up (observed 9–17 min) or is power-cycled.
+- **Detection:** node `NotReady`; SSH banner timeout or commands hang; kubelet `10250` refused;
+  `journalctl -k | grep -E 'session recovery|I/O error|iscsi'` shows `session recovery timed out
+  after 120 secs`; `iscsid` connect failures to `:3260`; the node's `instance-manager` pod was
+  recreated (new age) and the volume engine is `stopped`. Rule out memory pressure first
+  (`node_memory_MemAvailable` healthy); this is an I/O stall, not OOM.
+- **Recovery:** wait; do **not** power-cycle immediately. If it does not thaw after ~20–30 min,
+  power-cycle. After the thaw, verify the `instance-manager`, the volume (`attached`/`healthy`) and
+  the consumer pod; if the volume is corrupt, use the component runbook (`ELASTIC-001` for ES,
+  `KEYCLOAK-008` for CNPG).
+- **Prevention:** never restart `k3s-agent`/containerd (or otherwise restart the instance-manager)
+  on a node with attached Longhorn volumes — stop/detach the consumers first, per `CLUSTER-011`.
+  A k3s/containerd restart is a trigger (including the currently-mitigated embedded-registry issue).
+  Long-term: Longhorn v2 data engine or the upstream #8382 fix.
 
 ## CLUSTER-015 Raspberry Pi Under-Voltage and Power Triage
 
