@@ -105,3 +105,8 @@
   environment:
     KUBECONFIG: "{{ kubeconfig }}"
   changed_when: true
+
+# After the node is back: keep running + previous kernel, purge the rest.
+- name: Prune old kernels on {{ inventory_hostname }}
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/tasks/prune_old_kernels.yml"

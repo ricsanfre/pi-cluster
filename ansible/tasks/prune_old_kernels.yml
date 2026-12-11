@@ -1,0 +1,70 @@
+---
+# Keep the running kernel and its immediate predecessor; purge everything older.
+#
+# Ubuntu removes old kernels only on some code paths: unattended-upgrades did it
+# on these nodes until 2026-05, then stopped on node5, and `apt-get autoremove`
+# leaves manually-installed kernels alone. node5 accumulated 11 versions
+# (2.3 GB of packages) on a 49 GB root until 2026-12-11.
+#
+# Runs after the upgrade (and after the reboot when one was required), so the
+# running kernel is the newest and "running + previous" is the pair to keep.
+#
+# Uses `uname -r` rather than ansible_kernel because the rolling patch plays run
+# with gather_facts: false.
+
+- name: Read the running kernel
+  ansible.builtin.command: uname -r
+  register: prune_kernels_running
+  changed_when: false
+
+- name: List installed kernel versions of the running flavour
+  ansible.builtin.shell: |
+    set -o pipefail
+    flav=$(uname -r | sed -E 's/^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-//')
+    dpkg-query -W -f='${Package} ${Status}\n' \
+        'linux-image-*' 'linux-modules-*' 'linux-headers-*' 'linux-tools-*' 2>/dev/null \
+      | awk '$2 == "install" && $3 == "ok" && $4 == "installed" { print $1 }' \
+      | sed -E 's/^linux-(image-unsigned|image|modules|headers|tools)-//' \
+      | grep -E "^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-${flav}$" \
+      | sort -uV
+  register: prune_kernels_versions
+  changed_when: false
+
+- name: Compute the versions to purge (all but the running one and the previous)
+  ansible.builtin.set_fact:
+    prune_kernels_old: >-
+      {{ (prune_kernels_versions.stdout_lines
+          | reject('equalto', prune_kernels_running.stdout)
+          | list)[:-1] }}
+
+- name: Refuse to purge the running kernel
+  ansible.builtin.assert:
+    that:
+      - prune_kernels_running.stdout not in prune_kernels_old
+    fail_msg: "Refusing to purge the running kernel {{ prune_kernels_running.stdout }}."
+    quiet: true
+
+- name: Collect the packages belonging to the kernels to purge
+  ansible.builtin.shell: |
+    set -o pipefail
+    for v in {{ prune_kernels_old | map('quote') | join(' ') }}; do
+      # v is "<abi>-<flavour>"; base keeps the version-only meta packages
+      # (linux-image-6.8.0-151 on x86) in the same purge.
+      base="${v%-*}"
+      dpkg-query -W -f='${Package}\n' \
+        "linux-image-*${v}" "linux-image-${base}" \
+        "linux-modules-*${v}" "linux-modules-${base}" \
+        "linux-headers-*${v}" "linux-headers-${base}" \
+        "linux-tools-*${v}" "linux-tools-${base}" 2>/dev/null
+    done | sort -u
+  register: prune_kernels_packages
+  changed_when: false
+  when: prune_kernels_old | length > 0
+
+- name: Purge old kernels and their modules/headers
+  ansible.builtin.apt:
+    name: "{{ prune_kernels_packages.stdout_lines }}"
+    state: absent
+    purge: true
+    autoremove: true
+  when: prune_kernels_old | length > 0
