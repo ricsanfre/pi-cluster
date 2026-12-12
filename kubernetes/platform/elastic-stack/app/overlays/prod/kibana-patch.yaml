@@ -1,0 +1,11 @@
+# Cap Kibana's Node heap so it fits the container limit.
+#
+# Node sizes its default old-space from the *host* memory, not the cgroup: on the
+# 16 GiB nodes here it would pick ~4 GiB and get OOM-killed long before that
+# (observed in the dev ES 9 spike at a 1 GiB and 1.5 GiB limit). 1024 MiB of heap
+# fits the 1536 MiB limit; measured steady state on 9.6.0 was 1.0-1.2 GiB RSS.
+- op: add
+  path: /spec/podTemplate/spec/containers/0/env
+  value:
+    - name: NODE_OPTIONS
+      value: "--max-old-space-size=1024"
