@@ -1,4 +1,8 @@
 # Dev sizing for Kibana (single replica).
+# SPIKE (plans/03): Kibana must equal the Elasticsearch version.
+- op: replace
+  path: /spec/version
+  value: 9.6.0
 - op: replace
   path: /spec/podTemplate/spec/containers/0/resources
   value:

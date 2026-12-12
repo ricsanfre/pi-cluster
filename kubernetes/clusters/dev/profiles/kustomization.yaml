@@ -27,3 +27,7 @@ resources:
   # CloudNativePG backs the Keycloak and e-commerce databases. The profile
   # also installs the Barman Cloud plugin required by design/adr/0013.
   - cnpg.yaml
+  # SPIKE (plans/03): ES 9 migration. `elastic` needs `secrets` for the
+  # Vault-backed ES/Fluentd/OTel credentials. Spike branch only.
+  - secrets.yaml
+  - elastic.yaml

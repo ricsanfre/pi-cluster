@@ -1,4 +1,9 @@
 # Dev sizing for the single-node Elasticsearch cluster.
+# SPIKE (plans/03-elasticsearch-9-migration-spike.md): ES 9 on dev. Spike branch
+# only — never merged to master, prod stays on 8.19.26 until the migration lands.
+- op: replace
+  path: /spec/version
+  value: 9.6.0
 - op: replace
   path: /spec/nodeSets/0/podTemplate/spec/containers/0/resources
   value:

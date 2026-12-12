@@ -3,3 +3,6 @@
 # Small dev cluster: cap the HPA instead of the prod value of 100.
 autoscaling:
   maxReplicas: 3
+# SPIKE (plans/03): ES 9 variant of the aggregator image. Spike branch only.
+image:
+  tag: "v1.20.1-debian-1.1-es9"
