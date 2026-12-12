@@ -1,14 +1,8 @@
 # fluentd helm values (dev overlay)
 #
 # Small dev cluster: cap the HPA instead of the prod value of 100.
-# SPIKE (plans/03): parked during the 8.19.26 baseline. Neither image can run
-# here: the ES 8 plugin aborts on a security-disabled server (`xpack endpoint
-# does not work`) and the ES 9 image cannot talk to an 8.x server. Restored for
-# the upgrade step.
 autoscaling:
-  enabled: false
   maxReplicas: 3
-replicaCount: 0
-# SPIKE (plans/03): ES 9 variant of the aggregator image. Spike branch only.
+# SPIKE (plans/03): baseline runs the ES 8 image; the upgrade commit flips it.
 image:
   tag: "v1.20.1-debian-1.1"

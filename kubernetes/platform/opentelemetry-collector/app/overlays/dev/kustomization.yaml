@@ -5,6 +5,11 @@ namespace: otel
 resources:
   - ../../base
 
+# SPIKE (plans/03): write OTLP logs to Elasticsearch here too, so the OTel path
+# is exercised across the 8.19 -> 9.6 upgrade. Same component prod uses.
+components:
+  - ../../components/elasticsearch-exporter
+
 configMapGenerator:
   - name: opentelemetry-collector-helm-values
     behavior: merge

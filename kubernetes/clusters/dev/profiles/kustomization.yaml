@@ -33,3 +33,5 @@ resources:
   - secrets.yaml
   - logging.yaml
   - elastic.yaml
+  # SPIKE (plans/03): both ingest paths across the upgrade window.
+  - tracing.yaml
