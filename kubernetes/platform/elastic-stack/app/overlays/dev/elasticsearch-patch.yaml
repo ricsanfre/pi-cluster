@@ -4,6 +4,20 @@
 - op: replace
   path: /spec/version
   value: 9.6.0
+# The auth + route components are prod-only, so the dev cluster has no file-realm
+# users and no way to seed the Vault keys the ExternalSecrets point at. Security
+# and the self-signed HTTP certificate are therefore off, which matches the
+# `scheme http` + `use_default` credentials the aggregator config already uses.
+# Auth failure modes are out of scope for the ES 9 question and covered by prod.
+- op: add
+  path: /spec/http
+  value:
+    tls:
+      selfSignedCertificate:
+        disabled: true
+- op: add
+  path: /spec/nodeSets/0/config/xpack.security.enabled
+  value: false
 - op: replace
   path: /spec/nodeSets/0/podTemplate/spec/containers/0/resources
   value:
