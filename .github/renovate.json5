@@ -64,6 +64,13 @@
       enabled: false,
     },
     {
+      description: 'fluentd-aggregator is built in ricsanfre/fluentd-aggregator and its tag encodes the Elasticsearch major (-es9 pairs with ES 9). A Renovate bump here would silently pair the wrong client with the server (see #2129), so it is pinned by hand and moved with the server',
+      matchPackageNames: [
+        'ghcr.io/ricsanfre/fluentd-aggregator',
+      ],
+      enabled: false,
+    },
+    {
       description: 'kube-prometheus publishes v-prefixed semver tags',
       matchManagers: [
         'jsonnet-bundler',

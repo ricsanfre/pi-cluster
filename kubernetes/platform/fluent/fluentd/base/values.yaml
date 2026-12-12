@@ -4,7 +4,9 @@
 image:
   repository: "ghcr.io/ricsanfre/fluentd-aggregator"
   pullPolicy: "IfNotPresent"
-  tag: "v1.20.1-debian-1.1"
+  # ES 9 variant: gem 9.6.0 + plugin 6.0.0. Must match the Elasticsearch major;
+  # revert to v1.20.1-debian-1.1 together with the server if the window rolls back.
+  tag: "v1.20.1-debian-1.1-es9"
 
 # Deploy fluentd as deployment
 kind: "Deployment"
