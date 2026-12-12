@@ -199,11 +199,14 @@ permissions:
     resource: "bundle exec jekyll build*"
     effect: allow
   - action: shell
-    resource: "*kubectl *get secret*"
-    effect: deny
+    resource: "*kubectl*delete pod *"
+    effect: allow
   - action: shell
-    resource: "*kubectl *get secrets*"
-    effect: deny
+    resource: "*kubectl*delete job*"
+    effect: allow
+  - action: shell
+    resource: "*kubectl*delete volumeattachment *"
+    effect: allow
   - action: shell
     resource: "*make clean*"
     effect: deny
@@ -297,7 +300,17 @@ accurate.
 - For a
   read-only sweep, `kubectl` and `flux` are already allowed.
 - For Terraform, only `validate`, `fmt` and `plan` are allowed. Never apply.
+- **Merging PRs is a delegated action, but only on a direct instruction.** Merge when the user's own
+  message asks for *that* PR (by number, or "the PR" when one is under discussion). Never infer
+  approval from a related instruction — "undo this rule", "go ahead", or a review comment are not
+  merge approvals. When in doubt, leave the PR open and hand over the link; a prepared PR costs one
+  click, an unrequested merge costs the user's trust.
 - Read manifests, values, and playbooks before describing them. No invented commands, paths, or flags.
+
+**Credential reads are permitted, with a contract.** Use a value inside a command and print only the
+result (`-o jsonpath`, `-field`, `vault kv get -field` into a variable). Never copy a credential into a
+file, a commit, a PR body, an issue, a comment or the chat. Prefer the identity a component already
+holds (pod env, service account) over a shared admin credential.
 
 ## Skill routing
 
