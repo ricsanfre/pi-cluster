@@ -3,7 +3,9 @@ instance:
   sync:
     kind: GitRepository
     url: https://github.com/ricsanfre/pi-cluster
-    ref: refs/heads/master
+    # SPIKE (plans/03): Flux must serve the spike branch, the operator re-pins the
+    # GitRepository from this FluxInstance spec on every reconcile.
+    ref: refs/heads/spike/es9-dev
     path: kubernetes/clusters/dev
     interval: 1h
     # /test/ is intentionally NOT ignored: POC manifests created by
