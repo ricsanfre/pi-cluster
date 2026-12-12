@@ -5,6 +5,8 @@ namespace: fluent
 resources:
   - ../../base
   - fluent-bit-config.yaml
+  # SPIKE (plans/03): shared key for the forward transport to the aggregator.
+  - fluent-bit-externalsecret.yaml
 
 configMapGenerator:
   - name: fluent-bit-helm-values

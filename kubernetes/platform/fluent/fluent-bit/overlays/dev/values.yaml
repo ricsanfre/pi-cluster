@@ -1,5 +1,22 @@
 # fluent-bit helm values (dev overlay)
 
+# SPIKE (plans/03): forward to the aggregator so the ES 9 write path is exercised.
+# Same variable names as the prod `aggregator` component.
+env:
+  - name: FLUENT_AGGREGATOR_HOST
+    value: fluentd
+  - name: FLUENT_AGGREGATOR_PORT
+    value: "24224"
+  - name: FLUENT_AGGREGATOR_SHARED_KEY
+    valueFrom:
+      secretKeyRef:
+        name: fluent-bit-secrets
+        key: fluentd-shared-key
+  - name: FLUENT_SELFHOSTNAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+
 resources:
   requests:
     cpu: 20m
