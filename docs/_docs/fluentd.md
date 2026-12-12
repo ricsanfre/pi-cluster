@@ -2,7 +2,7 @@
 title: Log aggregation and distribution (Fluentd)
 permalink: /docs/fluentd/
 description: How to deploy log distribution solution for Kubernetes Cluster using Fluentd.
-last_modified_at: "20-11-2026"
+last_modified_at: "12-12-2026"
 ---
 
 Fluentd is deploy as log aggregator, collecting all logs forwarded by Fluentbit agent and routing all logs to different backends (i.e ElasticSearch, Loki, Kafka, S3 bucket).
@@ -66,9 +66,12 @@ Since I am currently dispatching logs to 2 different destinations (ElasticSearch
 As alternative, you can create your own customized docker image or use mine. You can find it in [ricsanfre/fluentd-aggregator GitHub repository](https://github.com/ricsanfre/fluentd-aggregator).
 The multi-architecture (amd64/arm64) image is published in GitHub Container Registry:
 
-- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1`
+- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1-es9` — Elasticsearch client 9.x, plugin 6.0.0; pairs with Elasticsearch 9.x
+- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1` — Elasticsearch client 8.18, plugin 5.4.x; pairs with Elasticsearch 8.x
 
-Tags mirror the fluentd base image they are built from; there is no rolling `latest`.
+Tags mirror the fluentd base image they are built from; there is no rolling `latest`. The `-es9`
+suffix marks the variant whose client matches a 9.x server. The two are not interchangeable: the
+plugin validates the server major at startup.
 
 {{site.data.alerts.end}}
 
@@ -340,7 +343,7 @@ Installation process is the following:
     image:
       repository: "ghcr.io/ricsanfre/fluentd-aggregator"
       pullPolicy: "IfNotPresent"
-      tag: "v1.20.1-debian-1.1"
+      tag: "v1.20.1-debian-1.1-es9"
 
     # Deploy fluentd as deployment
     kind: "Deployment"
@@ -457,7 +460,7 @@ The Helm chart deploy fluentd as a Deployment, passing environment values to the
 image:
   repository: "ghcr.io/ricsanfre/fluentd-aggregator"
   pullPolicy: "IfNotPresent"
-  tag: "v1.20.1-debian-1.1"
+  tag: "v1.20.1-debian-1.1-es9"
 
 # Deploy fluentd as deployment
 kind: "Deployment"
