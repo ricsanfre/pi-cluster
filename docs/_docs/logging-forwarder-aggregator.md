@@ -2,7 +2,7 @@
 title: Log collection and distribution (Fluentbit/Fluentd)
 permalink: /docs/logging-forwarder-aggregator/
 description: How to deploy logging collection, aggregation and distribution in our Raspberry Pi Kubernetes cluster. Deploy a forwarder/aggregator architecture using Fluentbit and Fluentd. Logs are routed to Elasticsearch and Loki, so log analysis can be done using Kibana and Grafana.
-last_modified_at: "20-11-2026"
+last_modified_at: "12-12-2026"
 
 ---
 
@@ -57,9 +57,12 @@ Since in the future I might configure the aggregator to dispath logs to another 
 As alternative, you can create your own customized docker image or use mine. You can find it in [ricsanfre/fluentd-aggregator GitHub repository](https://github.com/ricsanfre/fluentd-aggregator).
 The multi-architecture (amd64/arm64) image is published in GitHub Container Registry:
 
-- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1`
+- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1-es9` — Elasticsearch client 9.x, plugin 6.0.0; pairs with Elasticsearch 9.x
+- `ghcr.io/ricsanfre/fluentd-aggregator:v1.20.1-debian-1.1` — Elasticsearch client 8.18, plugin 5.4.x; pairs with Elasticsearch 8.x
 
-Tags mirror the fluentd base image they are built from; there is no rolling `latest`.
+Tags mirror the fluentd base image they are built from; there is no rolling `latest`. The `-es9`
+suffix marks the variant whose client matches a 9.x server. The two are not interchangeable: the
+plugin validates the server major at startup.
 
 {{site.data.alerts.end}}
 
@@ -332,7 +335,7 @@ The above Kubernetes resources, except TLS certificate and shared secret, are cr
   image:
     repository: "ghcr.io/ricsanfre/fluentd-aggregator"
     pullPolicy: "IfNotPresent"
-    tag: "v1.20.1-debian-1.1"
+    tag: "v1.20.1-debian-1.1-es9"
 
   # Deploy fluentd as deployment
   kind: "Deployment"
@@ -708,7 +711,7 @@ The Helm chart deploy fluentd as a Deployment, passing environment values to the
 image:
   repository: "ghcr.io/ricsanfre/fluentd-aggregator"
   pullPolicy: "IfNotPresent"
-  tag: "v1.20.1-debian-1.1"
+  tag: "v1.20.1-debian-1.1-es9"
 
 # Deploy fluentd as deployment
 kind: "Deployment"
