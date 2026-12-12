@@ -28,6 +28,9 @@ resources:
   # also installs the Barman Cloud plugin required by design/adr/0013.
   - cnpg.yaml
   # SPIKE (plans/03): ES 9 migration. `elastic` needs `secrets` for the
-  # Vault-backed ES/Fluentd/OTel credentials. Spike branch only.
+  # Vault-backed ES/Fluentd/OTel credentials; `logging` adds Fluent Bit as the
+  # forwarder so the aggregator's ES write path is actually exercised.
+  # Spike branch only.
   - secrets.yaml
+  - logging.yaml
   - elastic.yaml
