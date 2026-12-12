@@ -302,6 +302,7 @@ References:
 - `docs/_docs/openwrt.md#firewall` — gateway zones and the WAN-to-LAN whitelist.
 - `ansible/group_vars/all.yml` — `default_gateway: 10.0.0.1` and `dns_server: 10.0.0.1`.
 - `Makefile` — `get-pi-status` target.
+- `CLUSTER-018` — post-boot ambient enrolment and pod health check.
 
 **Incident record (2026-11-01).** `node2` and `node4` hung at the userspace level within minutes of
 each other. Both answered ICMP but returned no SSH banner and did not answer etcd on `2380`, leaving
@@ -663,3 +664,143 @@ References:
 - `ansible/update.yml` — provisioning-only updater (refuses on a live cluster).
 - `CLUSTER-011` — cordon/drain procedure reused here.
 - `VAULT-006`, `MINIO-005` — the node1 external-services maintenance window.
+
+## CLUSTER-018 Post-Boot Ambient Enrolment and Pod Health
+
+<a id="runbook-cluster-018"></a>
+Runbook ID: `CLUSTER-018`
+Owner: Platform
+Severity: `SEV-2` (degraded services after a boot; `SEV-1` when PostgreSQL or Keycloak are down)
+
+Objective: after a cold boot (whole cluster or one node), find pods that survived the reboot without
+ambient redirection — or whose container never restarted cleanly — and recover them by recreating the
+affected pods. The nodes report `Ready` throughout; the damage is at the pod/mesh layer.
+
+Preconditions:
+
+- `kubectl` with the `picluster-prod` context and `flux`.
+- Every node `Ready` and the API serving. If not, use `CLUSTER-014` first.
+- Do **not** restart `k3s-agent`/containerd on a node with attached Longhorn volumes (`CLUSTER-011`).
+
+**Why this happens.** In ambient mode, istio-cni writes the in-pod rules when the pod sandbox is
+created and reconciles existing sandboxes after it starts. On a cold boot the agent can start after
+kubelet has already recreated the sandboxes; it then logs
+`failed to reconcile inpod rules ... can't find netns for pod ... ns=<ns> name=<pod>`. A pod whose
+sandbox survived the reboot can be left without redirection: its traffic is plaintext and the
+destination ztunnel rejects it with
+`connection closed due to policy rejection: explicitly denied by: istio-system/istio_converted_static_strict`.
+A pod recreated after the agent started is configured by the CNI plugin and is fine.
+
+Procedure:
+
+1. Take the baseline and list the unhealthy pods.
+
+```bash
+kubectl get nodes
+kubectl get pods -A --no-headers | awk '{split($3,a,"/"); if (a[1]!=a[2] || ($4!="Running" && $4!="Completed")) print}'
+```
+
+2. Scan every istio-cni agent for pods it could not reconcile since the boot.
+
+```bash
+for p in $(kubectl -n istio-system get pods -l k8s-app=istio-cni-node -o name); do
+  kubectl -n istio-system logs "$p" --since=30m 2>&1 \
+    | grep 'failed to reconcile inpod rules' \
+    | sed -E "s#^.*ns=([^ ]+) name=([^ ]+).*#${p##*/}: \1/\2#"
+done
+```
+
+The output is a **shortlist**, not a kill list. Restart only the pods that also show a symptom below.
+
+3. Confirm the symptom. A shortlisted pod is broken when ztunnel shows its traffic denied, or shows no
+   access at all for a pod that should be serving.
+
+```bash
+kubectl -n istio-system logs -l app=ztunnel --since=15m 2>&1 \
+  | grep -E 'explicitly denied by|no healthy upstream'
+```
+
+| Signal | Meaning | Action |
+| --- | --- | --- |
+| `explicitly denied by: istio-system/istio_converted_static_strict` with the pod as source or destination | plaintext traffic from an un-enrolled pod | recreate the pod |
+| no ztunnel access entry for a pod that should serve traffic | inbound redirection missing | recreate the pod |
+| `no healthy upstream` for its service | the service has no ready endpoint | recreate the pod |
+| access entries carrying `src.identity`/`dst.identity` | already in the mesh | leave it |
+
+Service-level checks:
+
+- CloudNativePG: `kubectl -n databases get clusters.postgresql.cnpg.io` shows `Ready=False`, the
+  operator logs `while querying plugin identity: ... authentication handshake failed: EOF`, and no
+  `postgres-*` instance pods exist.
+- Keycloak: the pod can be `Ready` while the gateway gets `connection refused` on the destination
+  ztunnel port `:15008`; OIDC returns 503.
+- A pod outside the mesh (for example `otel`): the container runs but emits an empty log and fails its
+  liveness port after a short run; recreate it.
+
+4. Recreate the affected pods, one at a time, through the owning controller.
+
+```bash
+kubectl -n <ns> rollout restart deployment/<name>
+kubectl -n <ns> rollout restart statefulset/<name>
+kubectl -n <ns> delete pod <pod>            # only when no controller owns it
+```
+
+Recovery examples from 2026-12-12:
+
+```bash
+kubectl -n databases rollout restart deployment/cloudnative-pg
+kubectl -n keycloak  rollout restart statefulset/keycloak
+kubectl -n otel      delete pod -l app.kubernetes.io/name=opentelemetry-collector
+```
+
+Do not restart `k3s-agent`/containerd to force the CNI to re-read a netns on a node with attached
+Longhorn volumes; that is the iSCSI stall trigger (`CLUSTER-011`, `CLUSTER-014`).
+
+5. Let the dependants follow. CNPG recreates the instances on the existing PVCs and runs the missed
+   barman backups; Keycloak reforms the Infinispan cluster; the Flux Kustomizations that were blocked
+   on health checks (`keycloak-database`, `keycloak-app`, `keycloak-config`, `e-commerce-*`) return to
+   `True` as their dependencies recover.
+
+Verify:
+
+```bash
+kubectl -n databases get clusters.postgresql.cnpg.io
+kubectl -n databases logs deploy/cloudnative-pg --since=5m | grep -c 'authentication handshake failed'
+kubectl -n keycloak get pods
+curl -sk -o /dev/null -w '%{http_code}\n' --resolve iam.homelab.ricsanfre.com:443:10.0.0.68 \
+  https://iam.homelab.ricsanfre.com/realms/picluster/.well-known/openid-configuration
+kubectl -n otel logs -l app.kubernetes.io/name=opentelemetry-collector --tail=5
+flux get kustomizations -A --status-selector ready=false
+```
+
+Healthy: both CNPG clusters `Cluster in healthy state`; the handshake count is `0`; Keycloak 2/2 and
+OIDC `200`; otel logs non-empty; `flux get` returns no rows; no `KubePodNotReady` /
+`KubePodCrashLooping` for the affected pods.
+
+Rollback:
+
+1. There is no manifest change: the pods are recreated by their controllers. If a stateful pod does
+   not return, follow `KEYCLOAK-006`/`KEYCLOAK-008` (Keycloak) or the component runbook for the
+   affected database, and check the PVC/volume before recreating it again.
+2. If the CNI agent itself is unhealthy (restarts, `Ready=False`), treat it as a node problem and use
+   `CLUSTER-014`. Do not restart the node's runtime while Longhorn volumes are attached.
+
+References:
+
+- `CLUSTER-011` — planned drain/maintenance; do not restart the runtime with attached volumes.
+- `CLUSTER-014` — node/API recovery and the Longhorn iSCSI caveat.
+- `CLUSTER-015` — under-voltage triage (a power dip is a common boot trigger).
+- `KEYCLOAK-006`, `KEYCLOAK-008` — Keycloak Flux and CNPG checks.
+- `OPS-003` — full healthcheck sweep.
+
+**Incident record (2026-12-11/12).** Two cold boots produced the same pattern. On 12-12 the CNI agent
+started ~4 min after kubelet recreated the sandboxes and logged the failure for `cloudnative-pg`,
+`keycloak-1` and several Kafka/Mongo pods. The CNPG operator's egress was plaintext, the barman-cloud
+plugin's ztunnel rejected it, and both PostgreSQL clusters went `Ready=False` with the instance pods
+absent; Keycloak lost its ztunnel inbound and returned OIDC 503. Separately, `otel-collector` (outside
+the mesh) had a stale sandbox: 0-byte log and a dead `:13133`. Restarting `deploy/cloudnative-pg` and
+the `keycloak` StatefulSet, and recreating the otel pod, restored all three. The rest of the shortlist
+(Kafka entity operator/exporter, MongoDB) was already healthy and was left alone.
+
+**Upstream note.** The ordering race is in the CNI agent's post-boot reconciliation, not in this
+repository; the durable fix is upstream. Until then, this check belongs in the post-boot routine.
