@@ -1,6 +1,6 @@
 # Barman Cloud plugin migration rehearsal
 
-Proof of concept for [ADR 0013](../../design/adr/0013-barman-cloud-plugin-migration.md):
+Proof of concept for the Barman Cloud plugin migration:
 move both CloudNativePG clusters from the in-tree `spec.backup.barmanObjectStore`
 to the Barman Cloud plugin (`barman-cloud.cloudnative-pg.io`).
 
@@ -9,6 +9,40 @@ namespace, against the dev RustFS instance. Nothing here is wired through Flux:
 `poc.sh` applies and deletes the POC resources. The operator and the plugin are
 Flux-managed (`cnpg` dev profile) because those are the components the
 migration actually adds.
+
+## Why the plugin
+
+CloudNativePG's in-tree Barman Cloud support is a dead end: deprecated in **1.26**, **1.31 is the
+last minor that ships it**, removed in **1.32.0**. Both clusters here configure
+`spec.backup.barmanObjectStore` inline, so upgrading the operator past that point stops WAL archiving
+and scheduled backups — silently, until someone attempts a restore.
+
+| Cluster | Size | Destination | Retention |
+| --- | --- | --- | --- |
+| `postgres-keycloak` | 5Gi | `s3://k3s-barman/postgres-keycloak` | 30d |
+| `postgres-ecommerce` | 10Gi | `s3://k3s-barman/postgres-ecommerce` | 30d |
+
+Alternatives considered and why they lost:
+
+- **Volume snapshots only** (`ScheduledBackup.spec.method: volumeSnapshot`, Longhorn CSI): cheapest and
+  fastest for in-cluster rollback, but not off-cluster and no PITR. It contradicts the standing rule
+  that stateful services need an S3 backup path. Worth adding *later* as a complement, not as the
+  mechanism.
+- **Stay on 1.30/1.31 and defer:** native support survives that far, but 1.30.x goes out of life
+  around Dec 2026, and deferring collapses two upgrades into one with no rollback room.
+
+The plugin wins because it is the official CNPG-I successor, the configuration maps one-to-one from
+`barmanObjectStore` to an `ObjectStore` CR, **the on-disk backup format is unchanged** (so existing
+backups stay readable and the switch can be validated before commitment), both images are multi-arch
+(`amd64`/`arm64`), and it requires CNPG ≥ 1.30, which prod meets.
+
+Costs accepted with it: a second controller in the operator namespace (`databases`, not
+`cnpg-system`), a sidecar in every PostgreSQL instance (~15 MiB idle, ~300–360 MiB while replaying WAL,
+so 512 MiB / 1 CPU limits), a rolling restart per cluster, and renamed backup metrics
+(`cnpg_collector_*` → `barman_cloud_cloudnative_pg_io_*`).
+
+The migration shipped in December 2026; the original decision record (ADR 0013, 385 lines of options,
+scoring and PoC notes) remains in the repository history for the full argument.
 
 ## What it proves
 

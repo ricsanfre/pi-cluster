@@ -367,7 +367,7 @@ This creates `test/my-poc/` with a Namespace, ResourceQuota (requests
 in `kubernetes/clusters/dev/profiles/poc-my-poc.yaml`. Add that file to
 `profiles/kustomization.yaml` and commit.
 
-The Barman Cloud plugin migration rehearsal ([ADR 0013](https://github.com/ricsanfre/pi-cluster/blob/master/design/adr/0013-barman-cloud-plugin-migration.md))
+The Barman Cloud plugin migration rehearsal
 does not use that template: it needs a CloudNativePG `Cluster` in a dev-only
 namespace, so it is script-driven from `test/cnpg-barman/`. The `cnpg` profile
 (enabled by default) provides the operator and the plugin. See

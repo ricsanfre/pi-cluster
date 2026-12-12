@@ -1,4 +1,4 @@
-# Barman Cloud ObjectStore for the Keycloak PostgreSQL cluster (ADR 0013).
+# Barman Cloud ObjectStore for the Keycloak PostgreSQL cluster.
 #
 # Translates the former Cluster.spec.backup.barmanObjectStore one-to-one under
 # spec.configuration; retentionPolicy moves from the Cluster to the ObjectStore.

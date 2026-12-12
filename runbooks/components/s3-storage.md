@@ -76,7 +76,7 @@ restic repositories, and Loki/Tempo storage at the same time.
 configured on `node1`, so a scanner/CPU regression is visible only as host CPU/load
 (`node_load1{kubernetes_node="node1"}`), RustFS CPU, and `/var/log/rustfs/rustfs.log` (the scanner
 checkpoint errors). The OTLP push + log-tail design is
-[ADR 0015](../../design/adr/0015-rustfs-observability.md); until it lands, include those signals in the
+[#2131](https://github.com/ricsanfre/pi-cluster/issues/2131); until it lands, include those signals in the
 post-upgrade verification.
 
 Procedure:

@@ -1,5 +1,5 @@
 # Switch postgres-ecommerce from the in-tree barmanObjectStore to the Barman
-# Cloud plugin (ADR 0013). The ObjectStore with the destination and credentials
+# Cloud plugin. The ObjectStore with the destination and credentials
 # is components/backup/objectstore.yaml.
 #
 # Prod-only: dev has no RustFS endpoint or S3 credentials.
