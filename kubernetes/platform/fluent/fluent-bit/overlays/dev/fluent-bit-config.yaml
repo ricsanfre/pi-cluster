@@ -34,11 +34,37 @@ data:
           storage.type: filesystem
           skip_long_lines: true
       filters:
+        # SPIKE (plans/03): mirror the prod `aggregator` component filter chain.
+        # Without it the records carry `kubernetes.namespace_name` (not
+        # `namespace`), so the aggregator's index_name resolves to an empty
+        # string, and `merge_log: true` turns JSON logs into a `log` map that
+        # fails the template's text mapping.
+        - name: multiline
+          match: '*'
+          multiline.key_content: log
+          multiline.parser: go, java, python
         - name: kubernetes
           match: kube.*
+          buffer_size: 512k
           kube_tag_prefix: kube.var.log.containers.
-          merge_log: true
+          merge_log: false
           k8s-logging.parser: true
+          k8s-logging.exclude: true
+          labels: true
+          annotations: false
+        - name: nest
+          match: kube.*
+          operation: lift
+          nested_under: kubernetes
+          add_prefix: kubernetes_
+        - name: modify
+          match: kube.*
+          rename: kubernetes_pod_name pod
+          rename: kubernetes_namespace_name namespace
+          rename: kubernetes_container_name container
+          rename: kubernetes_host host
+          remove_wildcard: kubernetes_
+          remove: _p
       outputs:
         # SPIKE (plans/03): the dev profile normally ships only to Loki, which
         # leaves the aggregator with no input and makes the ES write path
