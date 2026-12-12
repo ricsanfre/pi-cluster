@@ -24,11 +24,14 @@ spec:
             storageClassName: ${STORAGE_CLASS:=longhorn}
       podTemplate:
         spec:
-          # Limiting Resources consumption
+          # Elasticsearch 9 needs ~1.4Gi RSS at steady state on this cluster; the
+          # 8.x 1Gi limit was already at 998Mi and OOMs as soon as Lucene merges
+          # under write load. Requests equal limits so ECK's resources-aware
+          # management sizes the heap (1Gi) from the limit.
           containers:
           - name: elasticsearch
             resources:
               requests:
-                memory: "1Gi"
+                memory: "2Gi"
               limits:
-                memory: "1Gi"              
+                memory: "2Gi"

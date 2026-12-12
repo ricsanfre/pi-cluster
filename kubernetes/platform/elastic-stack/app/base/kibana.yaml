@@ -12,11 +12,13 @@ spec:
     name: efk
   podTemplate:
     spec:
-      # Limiting Resources consumption
+      # Kibana 9 needs ~1.0-1.2Gi RSS; the 1.28Gi limit was already at 762Mi.
+      # Node sizes its default heap from the *host* memory (16Gi nodes here), so
+      # prod additionally caps it with NODE_OPTIONS (see the prod overlay).
       containers:
       - name: kibana
         resources:
           requests:
-            memory: "512Mi"
+            memory: "768Mi"
           limits:
-            memory: "1280Mi"
+            memory: "1536Mi"
