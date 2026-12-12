@@ -290,6 +290,15 @@ When validating changes from a feature branch in the live cluster:
    flux reconcile kustomization flux-system -n flux-system --with-source
    ```
 
+   > **The in-cluster patch is not durable.** `flux-operator` re-derives
+   > `GitRepository.spec.ref` from the `FluxInstance` CR, so any patch is reverted to the ref in step 2
+   > on the operator's next reconcile (observed 2026-12-12: the cluster silently went back to `master`
+   > mid-validation). Step 2 is the lever that actually holds; the patch only makes the switch happen
+   > immediately instead of at the next interval. Verify with:
+   > `kubectl -n flux-system get fluxinstance -o jsonpath='{.items[0].spec.sync.ref}'` and
+   > `kubectl -n flux-system get gitrepository flux-system -o jsonpath='{.spec.ref}'` — both must show
+   > the branch.
+
 5. After merge, revert `instance.sync.ref` to `refs/heads/master`, push, and patch the in-cluster
    GitRepository back:
 
@@ -297,6 +306,9 @@ When validating changes from a feature branch in the live cluster:
    kubectl -n flux-system patch gitrepository "${GR_NAME}" --type merge -p '{"spec":{"ref":{"branch":"master","name":null}}}'
    flux reconcile source git "${GR_NAME}" -n flux-system
    ```
+
+   Same caveat as step 4: the push of the reverted `instance.sync.ref` is what makes it stick.
+   Reconciliation of the `flux-operator-instance` Kustomization applies it immediately.
 
 ## Discovery spikes
 

@@ -289,3 +289,111 @@ Rollback / caveats:
 - A restored index keeps the settings of the snapshot; a mapping or analysis change made after the
   snapshot is not present in the copy.
 
+## ELASTIC-005 Elastic Stack Upgrade and Rollback
+
+<a id="runbook-elastic-005"></a>
+Runbook ID: `ELASTIC-005`
+Owner: Observability Platform
+Severity: `Maintenance` (planned), `SEV-2` if the rollback path is needed
+
+Objective: move the Elastic stack to a new major/minor with the log pipeline intact, and be able to
+get back to a working previous version.
+
+Preconditions:
+
+- A current, verified snapshot (`ELASTIC-001`, "Restore from a snapshot") — this is the **only**
+  rollback path, there is no in-place downgrade.
+- The aggregator image variant matching the **target** ES major exists and is published for both
+  `linux/amd64` and `linux/arm64` (`ghcr.io/ricsanfre/fluentd-aggregator`), e.g.
+  `v1.20.1-debian-1.1-es9` for ES 9.
+- Memory headroom: ES needs ≥2 GiB and Kibana ≥1.5 GiB for 9.x (measured: 1420 MiB / 1000–1200 MiB).
+- The OTel collector is healthy first — otherwise the second ingest path cannot be verified.
+- Change window outside the SLM run (02:30 UTC).
+
+### Version pairing rules
+
+| Aggregator image | Elasticsearch server | Outcome |
+| --- | --- | --- |
+| ES 9 variant (`gem 9.x` + plugin `6.0.0`) | 9.x | supported |
+| ES 8 image (`gem 8.18` + plugin `5.4.4`) | 9.x | works, but unsupported: the plugin has no ES 9 awareness (no compatibility headers, no version handling) |
+| ES 8 image | 8.x | supported |
+| ES 9 variant | 8.x | **hard failure**: `400 media_type_header_exception … Accept version must be either version 8 or 7, but found 9`, then `retry_forever` |
+
+Consequences: the ES 8 image may stay in place while Elasticsearch restarts (the buffer covers the
+window), but the image must be flipped **after** ES is healthy. Never deploy the new image first.
+
+Procedure:
+
+1. Record the baseline and take an on-demand snapshot.
+
+```bash
+ES=https://efk-es-http.elastic.svc:9200
+ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
+curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?filter_path=status,unassigned_primary_shards"
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/fluentd-*?v&h=index,docs.count&s=index"
+curl -sk -u "elastic:$ES_PW" "$ES/_data_stream/logs-generic.otel-default?filter_path=data_streams.name,data_streams.indices"
+curl -sk -u "elastic:$ES_PW" -X POST "$ES/_snapshot/k3s-elastic-snapshots/pre-upgrade-$(date +%Y%m%d%H%M)"
+```
+
+2. Bump the CRs first (ES and Kibana must stay on the same version). Do not touch the image yet.
+
+```bash
+kubectl -n elastic get elasticsearch efk -o jsonpath='{.spec.version} {.status.health}{"\n"}'
+# commit spec.version in kubernetes/platform/elastic-stack/app/base/{elasticsearch,kibana}.yaml, push,
+# then:
+flux reconcile kustomization flux-system -n flux-system --with-source
+flux reconcile kustomization elastic-stack-app --with-source
+```
+
+Expect: ES pod restarts once, `Ready` in ~2 min, health **RED → YELLOW → GREEN** within ~30 s while
+indices recover; Kibana red for ~30 s during its saved-object migration, then green. Measured total on
+a single node: **≈2.5 min**.
+
+3. Verify data before touching the image.
+
+```bash
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/fluentd-*?v&h=index,docs.count"
+curl -sk -u "elastic:$ES_PW" "$ES/_data_stream/logs-generic.otel-default?filter_path=data_streams.name,data_streams.indices"
+curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?filter_path=status,unassigned_primary_shards"
+```
+
+4. Flip the aggregator image to the variant matching the new major, then confirm ingestion.
+
+```bash
+kubectl -n fluent get deploy fluentd -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n fluent logs deploy/fluentd --tail=200 | grep -E "media_type_header_exception|Accept version|is created for the index"
+kubectl -n otel logs deploy/otel-collector --tail=200 | grep "Connected to Elasticsearch"
+```
+
+The collector's startup line must read the new version (`"version":"9.6.0"`). The aggregator must show
+no media-type errors and keep creating aliases/ILM policies.
+
+5. Post-checks: `ELASTIC-001` health, ILM (`_ilm/explain`), templates, the exporter scrape, and a
+   marker through **both** paths (Fluent Bit → Fluentd, and OTLP → collector).
+
+Rollback / caveats:
+
+- **There is no in-place downgrade.** Once 9.x has written, 8.x cannot read the indices. The rollback
+  is: scale the aggregator to 0, delete the Elasticsearch CR **and** its PVC, redeploy the previous
+  version, restore the pre-upgrade snapshot (`ELASTIC-001`), repin the ES 8 image, unpark the
+  aggregator. Deleting the CR alone is not enough: ECK retains the volume
+  (`DeleteOnScaledownOnly`), and the new pod would mount 9.x data and fail to start.
+- ECK refuses a **version downgrade on an existing CR** (`spec.version: Forbidden: Version downgrades
+  are not supported`) — the CRs must be deleted and recreated, they cannot be edited back.
+- Expect **duplicate log lines** across the window: both buffers are at-least-once and replay the last
+  chunks (observed: baseline markers doubled). Do not treat that as data loss or corruption.
+- An `elastic` **superuser cannot delete restricted (system) Kibana indices** (`403 … is unauthorized
+  for user [elastic] … on restricted indices`). Recovery goes through Kibana's own migrations, not by
+  deleting `.kibana*`.
+- A Kibana pod that survives an Elasticsearch **data wipe** will report `green` while its saved-object
+  alias is missing; the data-view API then fails with `Saved object index alias [.kibana_8.x.y] not
+  found`. Restart Kibana after any restore/wipe and confirm the alias before trusting its health.
+- ECK's readiness probe for Elasticsearch checks `:8080`, served with the internal
+  `elastic-internal-probe` file-realm user. Disabling `xpack.security` removes that endpoint and the
+  pod never becomes Ready — do not disable security to "simplify" an upgrade.
+- The snapshot carries data and index metadata, not ILM state or system indices (`.security`,
+  `.kibana`); users/roles and Kibana objects are provisioned from Terraform.
+
+Related runbooks: `ELASTIC-001` (health/restore), `ELASTIC-003` (ingestion failure), `OBS-006`
+(Prometheus capacity, for the memory change).
+

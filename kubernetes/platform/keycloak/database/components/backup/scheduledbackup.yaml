@@ -2,7 +2,7 @@
 # Namespace: databases
 # Destination and credentials come from the ObjectStore postgres-keycloak
 # (s3://k3s-barman/postgres-keycloak), read through the Barman Cloud plugin
-# (ADR 0013). Retention is the ObjectStore's retentionPolicy (30d).
+# Retention is the ObjectStore's retentionPolicy (30d).
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup

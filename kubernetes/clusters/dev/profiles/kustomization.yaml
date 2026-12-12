@@ -25,5 +25,5 @@ resources:
   - cert-manager.yaml
   - ingress.yaml
   # CloudNativePG backs the Keycloak and e-commerce databases. The profile
-  # also installs the Barman Cloud plugin required by design/adr/0013.
+  # also installs the Barman Cloud plugin that replaced the in-tree barmanObjectStore.
   - cnpg.yaml

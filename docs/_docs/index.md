@@ -239,9 +239,9 @@ The software used and the latest version tested of each component
 | Service Proxy | Envoy Gateway | 1.8.2 | Replaces Ingress NGINX and OAuth2 Proxy |
 | Storage | Longhorn | 1.12.0 | |
 | TLS Certificates | Cert-Manager | v1.20.3 | |
-| Logging | ECK Operator | 3.5.0 | |
-| Logging | ElasticSearch | 8.19.23 | Deployed with ECK Operator |
-| Logging | Kibana | 8.19.23 | Deployed with ECK Operator |
+| Logging | ECK Operator | 3.6.0 | |
+| Logging | ElasticSearch | 8.19.26 | Deployed with ECK Operator |
+| Logging | Kibana | 8.19.26 | Deployed with ECK Operator |
 | Logging | Fluentbit | 5.1.3 | Helm chart version: 0.58.3 |
 | Logging | Fluentd | 1.20.1 | Helm chart version: 0.6.0 [Custom docker image](https://github.com/ricsanfre/fluentd-aggregator) from official v1.20.1 |
 | Logging | Loki | 3.6.11 | Helm chart version: 7.5.0 |
@@ -251,7 +251,7 @@ The software used and the latest version tested of each component
 | Monitoring | AlertManager | v0.33.1 | Installed with Kube Prometheus Stack |
 | Monitoring | Prometheus Node Exporter | v1.11.1 | Installed with Kube Prometheus Stack |
 | Monitoring | Kube State Metrics | v2.19.1 | Installed with Kube Prometheus Stack |
-| Monitoring | Prometheus Elasticsearch Exporter | v1.10.0 | Helm chart version: 7.3.0 |
+| Monitoring | Prometheus Elasticsearch Exporter | v1.11.0 | Helm chart version: 8.3.0 |
 | Monitoring | Grafana | 13.0.1 | Deployed with Grafana Operator. Helm chart version: 5.24.0 |
 | Tracing | Grafana Tempo | 2.9.0 | Helm chart version: 1.61.3 |
 | Backup | RustFS External (self-hosted) | 1.0.0-beta.7 | |

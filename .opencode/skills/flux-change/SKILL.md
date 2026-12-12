@@ -59,6 +59,18 @@ flux reconcile source git "${GR_NAME}" -n flux-system
 flux reconcile kustomization flux-system -n flux-system --with-source
 ```
 
+> **This patch is not durable.** `flux-operator` re-derives `GitRepository.spec.ref` from the
+> `FluxInstance` CR on its next reconcile, so the cluster silently returns to the ref in step 2
+> (observed 2026-12-12 mid-validation). Step 2 — the committed `instance.sync.ref` — is the lever that
+> holds; the patch only makes the switch immediate. After patching, confirm both agree:
+>
+> ```bash
+> kubectl -n flux-system get fluxinstance -o jsonpath='{.items[0].spec.sync.ref}'
+> kubectl -n flux-system get gitrepository flux-system -o jsonpath='{.spec.ref}'
+> ```
+>
+> If only one of them shows the branch, stop and fix step 2 before validating anything.
+
 ### 4. Verify
 
 ```bash

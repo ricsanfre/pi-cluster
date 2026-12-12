@@ -34,7 +34,7 @@ spec:
   timeout: 10m
   wait: true
 ---
-# Barman Cloud CNPG-I plugin (ADR 0013). Same namespace as the operator
+# Barman Cloud CNPG-I plugin. Same namespace as the operator
 # (databases): CloudNativePG discovers plugins through Services labelled
 # cnpg.io/pluginName in its own namespace. Reuses the cloudnative-pg
 # HelmRepository; the chart creates its gRPC certificates through cert-manager.

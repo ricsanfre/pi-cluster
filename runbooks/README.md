@@ -189,7 +189,7 @@ References:
 - `ELASTIC-002` Kibana Unavailability Triage
 - `ELASTIC-003` Fluent Bit and Fluentd Ingestion Failure
 - `ELASTIC-004` ILM and Index Template Drift Recovery
-- `ELASTIC-005` Elastic Stack Upgrade and Rollback
+- `ELASTIC-005` [Elastic Stack Upgrade and Rollback](components/elastic-logging.md#runbook-elastic-005) — version pairing rules, measured window, no in-place downgrade
 
 #### Monitoring and Tracing
 

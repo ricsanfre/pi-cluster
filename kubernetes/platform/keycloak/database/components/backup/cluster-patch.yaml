@@ -1,5 +1,5 @@
 # Switch postgres-keycloak from the in-tree barmanObjectStore to the Barman
-# Cloud plugin (ADR 0013). The ObjectStore with the destination and credentials
+# Cloud plugin. The ObjectStore with the destination and credentials
 # is components/backup/objectstore.yaml.
 #
 # Included by the prod overlay only: dev has no RustFS backup target and keeps

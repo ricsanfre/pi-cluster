@@ -223,22 +223,25 @@ permissions:
     resource: "*reset_external_services*"
     effect: deny
   - action: shell
-    resource: "*tofu apply*"
+    resource: "*tofu*apply*"
     effect: deny
   - action: shell
-    resource: "*terraform apply*"
+    resource: "*terraform*apply*"
     effect: deny
   - action: shell
-    resource: "*tofu destroy*"
+    resource: "*tofu*destroy*"
     effect: deny
   - action: shell
-    resource: "*terraform destroy*"
+    resource: "*terraform*destroy*"
+    effect: deny
+  # Wildcards around the verb, not just between the words: the old
+  # "*kubectl delete*" glob missed "kubectl --context X -n Y delete ...",
+  # which is how every command in this repo is actually written.
+  - action: shell
+    resource: "*kubectl*delete*"
     effect: deny
   - action: shell
-    resource: "*kubectl delete*"
-    effect: deny
-  - action: shell
-    resource: "*kubectl drain*"
+    resource: "*kubectl*drain*"
     effect: deny
   - action: shell
     resource: "*git reset --hard*"
