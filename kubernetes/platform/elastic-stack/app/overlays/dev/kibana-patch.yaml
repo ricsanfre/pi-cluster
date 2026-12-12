@@ -9,11 +9,11 @@
   path: /spec/podTemplate/spec/containers/0/env
   value:
     - name: NODE_OPTIONS
-      value: "--max-old-space-size=512"
+      value: "--max-old-space-size=1024"
 - op: replace
   path: /spec/podTemplate/spec/containers/0/resources
   value:
     requests:
-      memory: 512Mi
+      memory: 768Mi
     limits:
-      memory: 1Gi
+      memory: 1536Mi
