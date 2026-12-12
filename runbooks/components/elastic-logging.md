@@ -212,6 +212,67 @@ Rollback / caveats:
 - Deleting the PVC (fresh volume) is the last resort and loses all ES data; prefer the fsck and the
   shard cleanup.
 
+### Volume stuck after a pod recreate (`applyFSGroup … bad message`)
+
+Symptom: the ES pod stays in `Init` and the kubelet reports, repeatedly:
+
+```
+MountVolume.SetUp failed for volume "pvc-…":
+applyFSGroup failed … readdirent …/mount/indices/<uuid>/0/index: bad message
+```
+
+The Longhorn volume is `attached`/`healthy`, all replicas `running`, and the engine logs show no block
+errors. This is **not** the ext4 corruption above: `bad message` (EBADMSG) on a directory read comes
+from a mount left behind by the pod that owned the volume, and the kubelet's fsGroup walk trips over
+it. A fresh detach/attach clears it — running `fsck` for this signature wastes a node-level
+intervention and does not address the cause.
+
+Procedure:
+
+1. Stop both controllers so nothing recreates the pod while the volume is detached. Suspend Flux for
+   the elastic app first, otherwise the reconcile fights the scale-down.
+
+```bash
+flux suspend kustomization elastic-stack-app -n flux-system
+kubectl -n elastic scale sts elastic-operator --replicas=0
+kubectl -n elastic scale sts efk-es-default --replicas=0
+```
+
+2. Wait until Longhorn reports the volume `detached` (10–30 s):
+
+```bash
+kubectl -n longhorn-system get volumes.longhorn.io <volume> -o jsonpath='{.status.state}{"\n"}'
+```
+
+3. Scale the operator back **first**, then the StatefulSet. The ECK operator issues the transport
+   certificates the init container waits for; scaling only the StatefulSet leaves the pod stuck on
+   `waiting for the transport certificates (/mnt/elastic-internal/transport-certificates/…tls.key)`.
+
+```bash
+kubectl -n elastic scale sts elastic-operator --replicas=1
+kubectl -n elastic scale sts efk-es-default --replicas=1
+```
+
+4. Confirm the mount and the cluster:
+
+```bash
+kubectl -n elastic describe pod efk-es-default-0 | grep -c FailedMount   # expect 0
+kubectl -n elastic get elasticsearch efk -o jsonpath='{.status.phase} {.status.health}{"\n"}'
+```
+
+5. Resume Flux and reconcile. The CR remains the source of truth for `count` and the resources, so
+   the StatefulSet scale is not drift:
+
+```bash
+flux resume kustomization elastic-stack-app -n flux-system
+flux reconcile kustomization elastic-stack-app --with-source
+```
+
+Observed 2026-12-12: a pod recreate from a memory change hit this signature; detach/attach fixed it in
+about 2 minutes with no filesystem errors and no data loss. `count: 0` on the Elasticsearch CR is
+**not** an option — ECK rejects it with `Elasticsearch needs to have at least one master node` — which
+is why the scale-down is done on the StatefulSet with the operator paused.
+
 ### Restore from a snapshot
 
 Snapshots live in the RustFS bucket `k3s-elastic-snapshots`, registered in Elasticsearch as the
@@ -391,6 +452,9 @@ Rollback / caveats:
 - ECK's readiness probe for Elasticsearch checks `:8080`, served with the internal
   `elastic-internal-probe` file-realm user. Disabling `xpack.security` removes that endpoint and the
   pod never becomes Ready — do not disable security to "simplify" an upgrade.
+- Any step that recreates the Elasticsearch pod can leave a mount whose fsGroup walk fails with
+  `bad message`. If the pod hangs in `Init`, follow `ELASTIC-001` → "Volume stuck after a pod
+  recreate" (detach/attach) before considering an `fsck`.
 - The snapshot carries data and index metadata, not ILM state or system indices (`.security`,
   `.kibana`); users/roles and Kibana objects are provisioned from Terraform.
 
