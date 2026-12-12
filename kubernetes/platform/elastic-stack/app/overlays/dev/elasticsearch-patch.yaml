@@ -38,9 +38,9 @@
   path: /spec/nodeSets/0/podTemplate/spec/containers/0/resources
   value:
     requests:
-      memory: 768Mi
+      memory: 1Gi
     limits:
-      memory: 768Mi
+      memory: 1536Mi
 - op: replace
   path: /spec/nodeSets/0/volumeClaimTemplates/0/spec/resources/requests/storage
   value: 5Gi
