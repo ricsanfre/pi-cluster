@@ -5,6 +5,14 @@
 - op: replace
   path: /spec/version
   value: 9.6.0
+# Same reason as Elasticsearch: dev has no route component, so ECK's self-signed
+# certificate stays on and the in-cluster API checks would need https.
+- op: add
+  path: /spec/http
+  value:
+    tls:
+      selfSignedCertificate:
+        disabled: true
 - op: add
   path: /spec/podTemplate/spec/containers/0/env
   value:
