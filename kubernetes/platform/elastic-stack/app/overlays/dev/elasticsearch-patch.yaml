@@ -3,7 +3,7 @@
 # only — never merged to master, prod stays on 8.19.26 until the migration lands.
 - op: replace
   path: /spec/version
-  value: 9.6.0
+  value: 8.19.26
 # The auth + route components are prod-only, so the dev cluster has no file-realm
 # users and no way to seed the Vault keys the ExternalSecrets point at. Security
 # is therefore off for the spike and plain HTTP is used, matching the aggregator's
