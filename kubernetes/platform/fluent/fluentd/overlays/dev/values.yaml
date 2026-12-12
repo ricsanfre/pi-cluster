@@ -5,4 +5,4 @@ autoscaling:
   maxReplicas: 3
 # SPIKE (plans/03): baseline runs the ES 8 image; the upgrade commit flips it.
 image:
-  tag: "v1.20.1-debian-1.1"
+  tag: "v1.20.1-debian-1.1-es9"
