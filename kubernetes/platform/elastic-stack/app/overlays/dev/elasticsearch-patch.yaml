@@ -3,7 +3,7 @@
 # only — never merged to master, prod stays on 8.19.26 until the migration lands.
 - op: replace
   path: /spec/version
-  value: 8.19.26
+  value: 9.6.0
 # Security stays ENABLED (unlike the earlier greenfield pass): Terraform needs an
 # authenticated admin to create users/roles, and plugin 5.4.4 aborts on a
 # security-disabled server ("xpack endpoint does not work"). The `elastic`
