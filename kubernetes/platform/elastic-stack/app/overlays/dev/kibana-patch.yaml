@@ -1,12 +1,19 @@
 # Dev sizing for Kibana (single replica).
-# SPIKE (plans/03): Kibana must equal the Elasticsearch version.
+# SPIKE (plans/03): Kibana must equal the Elasticsearch version, and Kibana 9
+# OOM-killed the node at the previous 768Mi limit: Node sizes its default heap
+# from the *host* memory, not the cgroup. Cap it explicitly.
 - op: replace
   path: /spec/version
   value: 9.6.0
+- op: add
+  path: /spec/podTemplate/spec/containers/0/env
+  value:
+    - name: NODE_OPTIONS
+      value: "--max-old-space-size=512"
 - op: replace
   path: /spec/podTemplate/spec/containers/0/resources
   value:
     requests:
-      memory: 384Mi
+      memory: 512Mi
     limits:
-      memory: 768Mi
+      memory: 1Gi

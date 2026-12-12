@@ -6,9 +6,9 @@
   value: 9.6.0
 # The auth + route components are prod-only, so the dev cluster has no file-realm
 # users and no way to seed the Vault keys the ExternalSecrets point at. Security
-# and the self-signed HTTP certificate are therefore off, which matches the
-# `scheme http` + `use_default` credentials the aggregator config already uses.
-# Auth failure modes are out of scope for the ES 9 question and covered by prod.
+# is therefore off for the spike and plain HTTP is used, matching the aggregator's
+# `scheme http` + `use_default` credentials. Auth failure modes are out of scope
+# for the ES 9 question and covered by prod.
 - op: add
   path: /spec/http
   value:
@@ -18,6 +18,22 @@
 - op: add
   path: /spec/nodeSets/0/config/xpack.security.enabled
   value: false
+# ECK's default readiness probe checks port 8080, which is the readiness endpoint
+# served with the internal `elastic-internal-probe` file-realm user. With security
+# disabled nothing listens there, so the pod never becomes Ready and Flux blocks
+# the whole elastic-stack chain. Probe the HTTP port directly instead.
+- op: add
+  path: /spec/nodeSets/0/podTemplate/spec/containers/0/readinessProbe
+  value:
+    exec:
+      command:
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/9200"
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 3
 - op: replace
   path: /spec/nodeSets/0/podTemplate/spec/containers/0/resources
   value:
