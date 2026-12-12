@@ -2,7 +2,7 @@
 title: Log Analytics (Elasticsearch and Kibana)
 permalink: /docs/elasticsearch/
 description: How to deploy Elasticsearch and Kibana in our Pi Kubernetes cluster.
-last_modified_at: "11-12-2026"
+last_modified_at: "12-12-2026"
 
 ---
 
@@ -842,4 +842,37 @@ spec:
       dashboards: grafana
   url: https://raw.githubusercontent.com/prometheus-community/elasticsearch_exporter/master/elasticsearch-mixin/compiled/dashboards/cluster.json
 ```
+
+## Upgrading to Elasticsearch 9
+
+Elasticsearch 8.x reaches end of support in January 2027. The cluster runs `8.19.26`, the last 8.x
+minor and the only supported starting point for 9.x.
+
+The migration has one non-obvious dependency: the **Fluentd aggregator image is coupled to the
+Elasticsearch major**. `fluent-plugin-elasticsearch` validates the server major at startup and its
+gemspec does not pin the `elasticsearch` client gem, so the pair is baked together into the image:
+
+| Image tag | Client gem / plugin | Works against |
+| --- | --- | --- |
+| `v1.20.1-debian-1.1` | `8.18.0` / `~> 5.4.3` | Elasticsearch 8.x |
+| `v1.20.1-debian-1.1-es9` | `9.6.0` / `6.0.0` | Elasticsearch 9.x |
+
+The upgrade is therefore two steps — Elasticsearch/Kibana first, the image second. The reverse order
+fails hard (`400 media_type_header_exception`), while keeping the ES 8 image during the Elasticsearch
+restart works and keeps the buffer draining.
+
+Two more constraints matter:
+
+- **There is no in-place downgrade.** Rollback means deleting the Elasticsearch volume, redeploying
+  the previous version and restoring the pre-upgrade snapshot.
+- **Elasticsearch and Kibana need more memory on 9.x**: ≥2 GiB and ≥1.5 GiB respectively. The 8.x
+  sizing (1 GiB / 1280 Mi) OOMs.
+
+The collector's OpenTelemetry pipeline needs no change; only its startup log
+(`Connected to Elasticsearch … "version":"9.6.0"`) needs checking.
+
+The full procedure, version-pairing table and rollback are in `runbooks/components/elastic-logging.md`
+(runbook `ELASTIC-005`, not published on this site). The migration plan, its current status and the
+measured evidence are tracked in [#2129](https://github.com/ricsanfre/pi-cluster/issues/2129).
+
 
