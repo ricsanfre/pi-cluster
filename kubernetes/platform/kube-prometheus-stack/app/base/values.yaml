@@ -122,6 +122,13 @@ kubelet:
   enabled: true
   serviceMonitor:
     enabled: true
+    ## cAdvisor is the largest single sample source here (kubelet /metrics and
+    ## /metrics/probes already inherit the 30s global scrapeInterval; upstream
+    ## sets cAdvisor to 10s to match the kubelet housekeeping interval).
+    ## 30s keeps one sample in three and makes the kubelet uniform at 30s.
+    ## Every rule reads container metrics over rate(...[5m]) (mixin) and every
+    ## dashboard uses $__rate_interval, so only sub-30s ad-hoc detail is lost.
+    cAdvisorInterval: 30s
 
 ## Kube API
 ## Configuring Kube API monitoring
