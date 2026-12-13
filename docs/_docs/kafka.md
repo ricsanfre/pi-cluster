@@ -1914,13 +1914,19 @@ The application can be defined using the following directory structure
                 successThreshold: 1
                 failureThreshold: 6
               readinessProbe:
-                # Readiness Probe to use user/password. All endpoints secured by Basic Auth
+                # Readiness Probe to use user/password. All endpoints secured by Basic Auth.
+                # Confluent Platform 8.x images (UBI9 minimal) do not ship curl/wget, so the
+                # authenticated request is made with bash /dev/tcp.
                 exec:
                   command:
-                    - /bin/sh
+                    - /bin/bash
                     - -c
                     - |
-                      curl -G --fail --silent --output /dev/null -u $PROBE_USER:$PROBE_PASSWD localhost:8081
+                      exec 3<>/dev/tcp/127.0.0.1/8081
+                      printf 'GET / HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' \
+                        "$(printf '%s:%s' "$PROBE_USER" "$PROBE_PASSWD" | base64)" >&3
+                      read -r status <&3
+                      case "$status" in *" 200 "*) exit 0 ;; *) exit 1 ;; esac
                 initialDelaySeconds: 10
                 periodSeconds: 10
                 timeoutSeconds: 5
