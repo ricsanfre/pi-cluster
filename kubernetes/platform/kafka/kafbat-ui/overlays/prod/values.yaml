@@ -1,0 +1,85 @@
+# Kafbat UI prod overlay values.
+# Helm merges maps but replaces lists, so the cluster entry is repeated with
+# the SASL properties. Secrets are injected through envs.secretMappings.
+yamlApplicationConfig:
+  auth:
+    type: OAUTH2
+    oauth2:
+      client:
+        keycloak:
+          clientId: kafbat-ui
+          scope: openid profile email
+          issuer-uri: https://iam.${CLUSTER_DOMAIN}/realms/picluster
+          user-name-attribute: preferred_username
+          client-name: Keycloak
+          provider: keycloak
+          custom-params:
+            type: oauth
+            roles-field: roles
+  rbac:
+    roles:
+      - name: kafka-admin
+        clusters:
+          - pi-cluster
+        subjects:
+          - provider: oauth
+            type: role
+            value: kafka-admin
+        permissions:
+          - resource: applicationconfig
+            actions: ["all"]
+          - resource: clusterconfig
+            actions: ["all"]
+          - resource: topic
+            value: ".*"
+            actions: ["all"]
+          - resource: consumer
+            value: ".*"
+            actions: ["all"]
+          - resource: schema
+            value: ".*"
+            actions: ["all"]
+          - resource: acl
+            actions: ["all"]
+      - name: kafka-viewer
+        clusters:
+          - pi-cluster
+        subjects:
+          - provider: oauth
+            type: role
+            value: kafka-viewer
+        permissions:
+          - resource: clusterconfig
+            actions: ["view"]
+          - resource: topic
+            value: ".*"
+            actions: ["view", "messages_read"]
+          - resource: consumer
+            value: ".*"
+            actions: ["view"]
+          - resource: schema
+            value: ".*"
+            actions: ["view"]
+  kafka:
+    clusters:
+      - name: pi-cluster
+        bootstrapServers: cluster-kafka-bootstrap:9092
+        schemaRegistry: http://schema-registry:8081
+        properties:
+          security.protocol: SASL_PLAINTEXT
+          sasl.mechanism: SCRAM-SHA-512
+
+envs:
+  secretMappings:
+    KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG:
+      name: kafbat-ui-kafka
+      keyName: sasl.jaas.config
+    KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_USERNAME:
+      name: kafbat-ui-schema-registry
+      keyName: username
+    KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_PASSWORD:
+      name: kafbat-ui-schema-registry
+      keyName: password
+    AUTH_OAUTH2_CLIENT_KEYCLOAK_CLIENTSECRET:
+      name: kafbat-ui-oidc
+      keyName: client-secret

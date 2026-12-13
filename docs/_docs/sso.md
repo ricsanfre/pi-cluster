@@ -23,7 +23,7 @@ sequenceDiagram
     Keycloak-->>User: Invalid credentials
 </pre>
 
--   Some of the GUIs of the Pi Cluster, Grafana, Kibana, Kiali, support SSO to be configured with an external IAM solution, delegating authentication to Keycloak instead of using local accounts.
+-   Some of the GUIs of the Pi Cluster, Grafana, Kibana, Kiali and Kafbat, support SSO to be configured with an external IAM solution, delegating authentication to Keycloak instead of using local accounts.
 
     {{site.data.alerts.note}}
 

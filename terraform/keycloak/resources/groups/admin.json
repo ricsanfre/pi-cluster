@@ -3,6 +3,9 @@
   "client_roles": {
     "grafana": [
       "admin"
+    ],
+    "kafbat-ui": [
+      "kafka-admin"
     ]
   }
 }
