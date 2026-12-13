@@ -2831,48 +2831,136 @@ per-user permissions can be enforced with Keycloak roles.
 
 ### Deploying Kafbat UI using Helm Chart
 
-Kafbat publishes a Helm chart in `https://kafbat.github.io/helm-charts` (chart `kafka-ui`). The chart is
-packaged with Kustomize so that environment-specific resources stay in components and environment values
-in overlays:
+Kafbat publishes the `kafka-ui` chart in the Helm repository `https://kafbat.github.io/helm-charts`. The
+chart version is pinned (`1.6.6`, application `v1.5.1`) and runs the multi-architecture image
+`ghcr.io/kafbat/kafka-ui:v1.5.1` (AMD64 and ARM64).
 
-```shell
-└── kafbat-ui
-    ├── base
-    │   ├── helm.yaml
-    │   ├── values.yaml
-    │   ├── kustomization.yaml
-    │   └── kustomizeconfig.yaml
-    ├── components
-    │   ├── kafka-access
-    │   │   ├── external-secret.yaml
-    │   │   ├── kafka-user.yaml
-    │   │   └── kustomization.yaml
-    │   ├── oidc
-    │   │   ├── external-secret.yaml
-    │   │   └── kustomization.yaml
-    │   ├── schema-registry
-    │   │   ├── external-secret.yaml
-    │   │   └── kustomization.yaml
-    │   └── route
-    │       ├── httproute.yaml
-    │       └── kustomization.yaml
-    └── overlays
-        ├── dev
-        │   └── kustomization.yaml
-        └── prod
-            ├── kustomization.yaml
-            ├── helm-patch.yaml
-            └── values.yaml
+The chart creates the Deployment, Service and configuration ConfigMap, but not the Kafka user, the
+ExternalSecrets or the HTTPRoute. Those are separate manifests under
+`kubernetes/platform/kafka/kafbat-ui/components/` and are applied in the installation procedure below.
+
+The values file (`values-prod.yaml`) configures the OIDC client, RBAC, the Kafka cluster and the secret
+mappings. Replace `${CLUSTER_DOMAIN}` with the cluster domain:
+
+```yaml
+replicaCount: 1
+
+image:
+  registry: ghcr.io
+  repository: kafbat/kafka-ui
+  tag: "v1.5.1"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 768Mi
+
+podSecurityContext:
+  fsGroup: 2000
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 2000
+  seccompProfile:
+    type: RuntimeDefault
+
+service:
+  type: ClusterIP
+  port: 80
+
+env:
+  - name: DYNAMIC_CONFIG_ENABLED
+    value: "false"
+
+yamlApplicationConfig:
+  auth:
+    type: OAUTH2
+    oauth2:
+      client:
+        keycloak:
+          clientId: kafbat-ui
+          scope: openid profile email
+          issuer-uri: https://iam.${CLUSTER_DOMAIN}/realms/picluster
+          user-name-attribute: preferred_username
+          client-name: Keycloak
+          provider: keycloak
+          custom-params:
+            type: oauth
+            roles-field: roles
+  rbac:
+    roles:
+      - name: kafka-admin
+        clusters:
+          - pi-cluster
+        subjects:
+          - provider: oauth
+            type: role
+            value: kafka-admin
+        permissions:
+          - resource: applicationconfig
+            actions: ["all"]
+          - resource: clusterconfig
+            actions: ["all"]
+          - resource: topic
+            value: ".*"
+            actions: ["all"]
+          - resource: consumer
+            value: ".*"
+            actions: ["all"]
+          - resource: schema
+            value: ".*"
+            actions: ["all"]
+          - resource: acl
+            actions: ["all"]
+      - name: kafka-viewer
+        clusters:
+          - pi-cluster
+        subjects:
+          - provider: oauth
+            type: role
+            value: kafka-viewer
+        permissions:
+          - resource: clusterconfig
+            actions: ["view"]
+          - resource: topic
+            value: ".*"
+            actions: ["view", "messages_read"]
+          - resource: consumer
+            value: ".*"
+            actions: ["view"]
+          - resource: schema
+            value: ".*"
+            actions: ["view"]
+  kafka:
+    clusters:
+      - name: pi-cluster
+        bootstrapServers: cluster-kafka-bootstrap:9092
+        schemaRegistry: http://schema-registry:8081
+        properties:
+          security.protocol: SASL_PLAINTEXT
+          sasl.mechanism: SCRAM-SHA-512
+
+envs:
+  secretMappings:
+    KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG:
+      name: kafbat-ui-kafka
+      keyName: sasl.jaas.config
+    KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_USERNAME:
+      name: kafbat-ui-schema-registry
+      keyName: username
+    KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_PASSWORD:
+      name: kafbat-ui-schema-registry
+      keyName: password
+    AUTH_OAUTH2_CLIENT_KEYCLOAK_CLIENTSECRET:
+      name: kafbat-ui-oidc
+      keyName: client-secret
 ```
-
-- `base/helm.yaml` defines the Helm repository and the `kafka-ui` release; the chart version is pinned
-  (`1.6.6`, running `ghcr.io/kafbat/kafka-ui:v1.5.1`). Chart and image support AMD64 and ARM64.
-- `base/values.yaml` holds the environment-neutral values: replica, image, resources, security context,
-  and the Kafka/Schema Registry endpoints with authentication disabled.
-- `components` add the resources that need secrets (Kafka SCRAM user and JAAS, Keycloak client secret,
-  Schema Registry credentials) and the external route.
-- `overlays/prod` adds OIDC, RBAC and the SASL properties; `overlays/dev` deploys only the base, without
-  authentication, SASL or route.
 
 ### Kafbat UI Application Configuration Details
 
@@ -2889,26 +2977,49 @@ Kafbat authenticates against the `picluster` realm with a confidential client:
   (`roles-field: roles`) to resolve the RBAC role.
 
 The `admin` group carries `kafbat-ui/kafka-admin`; `kafka-viewer` can be assigned to any group or user.
-The client secret is stored in Vault at `kafbat-ui/oauth2` and synchronized with an `ExternalSecret`
-(`kafbat-ui-oidc`). See [SSO](/docs/sso/) for the Keycloak client and role model.
+The client secret is stored in Vault at `kafbat-ui/oauth2` and synchronized with the `kafbat-ui-oidc`
+`ExternalSecret`. See [SSO](/docs/sso/) for the Keycloak client and role model.
 
 #### Kafka access configuration
 
-Kafbat connects to the internal listener with SASL/SCRAM (`SASL_PLAINTEXT`, `SCRAM-SHA-512`):
+Kafbat connects to the internal listener with SASL/SCRAM (`SASL_PLAINTEXT`, `SCRAM-SHA-512`). The
+`kafbat-ui` `KafkaUser` gets its password from the `kafbat-ui-kafka` Secret (Vault `kafka/kafbat-ui`),
+and the JAAS string is generated from the same Secret and injected with
+`KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG`.
 
 ```yaml
-kafka:
-  clusters:
-    - name: pi-cluster
-      bootstrapServers: cluster-kafka-bootstrap:9092
-      properties:
-        security.protocol: SASL_PLAINTEXT
-        sasl.mechanism: SCRAM-SHA-512
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: kafbat-ui
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  authentication:
+    type: scram-sha-512
+    password:
+      valueFrom:
+        secretKeyRef:
+          name: kafbat-ui-kafka
+          key: password
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: "*"
+          patternType: literal
+        operations:
+          - Read
+          - Write
+          - Create
+          - Delete
+          - Describe
+          - DescribeConfigs
+          - Alter
+          - AlterConfigs
 ```
-
-The `kafbat-ui` `KafkaUser` gets its password from the `kafbat-ui-kafka` Secret (Vault `kafka/kafbat-ui`).
-The JAAS string is generated from the same Secret and injected with
-`KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG`.
 
 The Kafka user is admin-capable (cluster, topic and group operations). Per-user restrictions are enforced
 by Kafbat RBAC rather than Kafka ACLs, because every UI user shares this credential.
@@ -2919,42 +3030,7 @@ Schema Registry requires Basic authentication in prod. Kafbat uses the `kafbat` 
 Registry password file, with the password read from Vault `schema-registry/basic-auth` and injected as
 `KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_USERNAME` and `KAFKA_CLUSTERS_0_SCHEMAREGISTRYAUTH_PASSWORD`.
 
-```yaml
-kafka:
-  clusters:
-    - name: pi-cluster
-      schemaRegistry: http://schema-registry:8081
-```
-
 #### RBAC configuration
-
-```yaml
-rbac:
-  roles:
-    - name: kafka-admin
-      clusters:
-        - pi-cluster
-      subjects:
-        - provider: oauth
-          type: role
-          value: kafka-admin
-      permissions:
-        - resource: applicationconfig
-          actions: ["all"]
-        - resource: clusterconfig
-          actions: ["all"]
-        - resource: topic
-          value: ".*"
-          actions: ["all"]
-        - resource: consumer
-          value: ".*"
-          actions: ["all"]
-        - resource: schema
-          value: ".*"
-          actions: ["all"]
-        - resource: acl
-          actions: ["all"]
-```
 
 - `kafka-admin`: `all` on application/cluster configuration, topics, consumers, schemas and ACLs.
 - `kafka-viewer`: `view` on cluster configuration, topics, consumers and schemas, plus `messages_read`.
@@ -2969,6 +3045,7 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: kafbat-ui
+  namespace: kafka
 spec:
   hostnames:
     - kafka.${CLUSTER_DOMAIN}
@@ -2989,26 +3066,46 @@ creates the `kafka` record. Unlike Kafdrop, Kafbat is **not** protected by an En
 
 ### Kafbat UI Installation
 
-- Step 1: Apply the Kustomize overlay for the environment.
+- Step 1: Add the Helm repository.
 
   ```shell
-  kubectl kustomize kubernetes/platform/kafka/kafbat-ui/overlays/prod | kubectl apply -f -
+  helm repo add kafbat-ui https://kafbat.github.io/helm-charts
+  helm repo update
   ```
 
-  For the dev cluster use `overlays/dev` (unauthenticated, no SASL, no route).
+- Step 2: Create `values-prod.yaml` with the content shown above.
 
-- Step 2: Check that Kafbat started.
+- Step 3: Create the prerequisites (Secrets, Kafka user and route).
+
+  ```shell
+  kubectl -n kafka apply -f kubernetes/platform/kafka/kafbat-ui/components/kafka-access/external-secret.yaml
+  kubectl -n kafka apply -f kubernetes/platform/kafka/kafbat-ui/components/kafka-access/kafka-user.yaml
+  kubectl -n kafka apply -f kubernetes/platform/kafka/kafbat-ui/components/oidc/external-secret.yaml
+  kubectl -n kafka apply -f kubernetes/platform/kafka/kafbat-ui/components/schema-registry/external-secret.yaml
+  kubectl -n kafka apply -f kubernetes/platform/kafka/kafbat-ui/components/route/httproute.yaml
+  ```
+
+- Step 4: Install the chart.
+
+  ```shell
+  helm upgrade --install kafbat-ui kafbat-ui/kafka-ui \
+    --namespace kafka \
+    --version 1.6.6 \
+    -f values-prod.yaml
+  ```
+
+- Step 5: Check that Kafbat started.
 
   ```shell
   kubectl -n kafka get pods -l app.kubernetes.io/name=kafka-ui
   kubectl -n kafka logs deploy/kafbat-ui --tail=50
   ```
 
-- Step 3: Open the UI and authenticate through Keycloak:
+- Step 6: Open the UI and authenticate through Keycloak:
 
   `https://kafka.${CLUSTER_DOMAIN}`
 
-- Step 4: Confirm that topics, consumer groups and Schema Registry subjects are visible. A user without
+- Step 7: Confirm that topics, consumer groups and Schema Registry subjects are visible. A user without
   `kafka-admin` or `kafka-viewer` gets no permissions.
 
 ## References
