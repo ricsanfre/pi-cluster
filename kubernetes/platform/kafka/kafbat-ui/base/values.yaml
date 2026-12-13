@@ -1,6 +1,7 @@
 # Kafbat UI base values (environment-neutral).
 # Security and OIDC are added by the prod overlay.
 replicaCount: 1
+fullnameOverride: kafbat-ui
 
 image:
   registry: ghcr.io
