@@ -393,6 +393,10 @@ Equivalent `TLSRoute` resources are created for `kafka-broker-1.${CLUSTER_DOMAIN
   This can be achieved by configuring External-DNS to automatically create the corresponding DNS records in the DNS provider. TLSRoute sources need to be added to the External-DNS configuration to automatically add those entries in the DNS service. See details in [DNS (CoreDNS and External-DNS) - Gateway API support](/docs/kube-dns/#gateway-api-support).
 - Kafka brokers still require a TLS certificate valid for all advertised broker and bootstrap hostnames.
 - Because TLS is passed through by the Gateway, TLS termination and SASL/SCRAM authentication remain configured in Kafka, not in Envoy Gateway.
+- The `kafka` namespace runs in Istio ambient mode with a namespace-wide `STRICT` `PeerAuthentication`. The gateway
+  proxy pods therefore need their own `PERMISSIVE` `PeerAuthentication` on port 9094
+  (`kafka-gateway-permissive`): external clients reach the proxy from outside the mesh and have no SPIFFE
+  identity, so ztunnel would otherwise accept the TCP connection and reset the TLS handshake.
 
 {{site.data.alerts.end}}
 

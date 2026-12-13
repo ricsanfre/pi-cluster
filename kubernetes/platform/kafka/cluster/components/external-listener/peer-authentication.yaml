@@ -1,0 +1,19 @@
+# Istio PeerAuthentication — Kafka Gateway (Envoy proxy) pods
+# PERMISSIVE on port 9094: external Kafka clients connect through the
+# LoadBalancer VIP and terminate TLS at the broker, so they have no SPIFFE
+# identity. The namespace-wide kafka-strict policy would otherwise make
+# ztunnel reject the plaintext TCP passthrough (TCP accepts, TLS resets).
+# The more specific selector takes precedence over kafka-strict.
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: kafka-gateway-permissive
+  namespace: kafka
+spec:
+  selector:
+    matchLabels:
+      gateway.envoyproxy.io/owning-gateway-name: kafka-gateway
+  portLevelMtls:
+    "9094":
+      mode: PERMISSIVE
