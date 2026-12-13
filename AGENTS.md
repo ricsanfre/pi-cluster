@@ -406,11 +406,49 @@ State what you ran and what passed. If a check could not run, say why.
 - Exclude noisy trees: `docs/vendor/`, `docs/_site/`, `docs/.bundle/`, `ansible/.ansible/`,
   `ansible/.venv/`, `node_modules/`.
 
-## Git commit guidelines
+## Git and pull-request workflow
+
+This section is the normative Git policy for every agent and contributor. Agent-specific rules in
+`.opencode/agents/` must reference it, not restate it.
+
+### Branching
+
+- Never commit directly to `master`. Work on `feat/<slug>`, `fix/<slug>`, `chore/<slug>` or
+  `issue/<number>-<slug>`.
+- One logical change per branch and PR. Unrelated cleanups go in their own PR.
+
+### Commits
 
 - Never add `Co-Authored-By` to commit messages.
 - Never add `🤖 Generated with …` or similar AI attributions to commits or PR bodies.
 - Use conventional commit prefixes where they fit: `feat:`, `fix:`, `docs:`, `chore:`.
+- Explain why in the message body, not only what changed.
+
+### Pull requests
+
+- Every change lands through a PR. The body states what changed, why, how it was verified, and how to
+  roll it back.
+- **After opening a PR, stop.** Report the link and wait. Do not merge, do not push follow-up commits,
+  do not reconcile production.
+- **Merge authority:** merge a PR only when the user's own message explicitly asks to merge *that* PR,
+  by number (for example "merge #2145") or as "the PR" while it is the subject under discussion.
+  The following are **not** merge approvals: "go ahead", "proceed", "approved", "the plan is
+  approved", "merge-then-reconcile" (that authorizes a rollout method, not a merge), a design
+  decision, or a review comment.
+- Need a fix mid-rollout? Open a PR and stop again.
+- Merging is destructive from the agent's side. Treat it like `kubectl delete`: state what will
+  change, then wait.
+
+### History and branches
+
+- No force-push, no history rewrite, no `git reset --hard`, no branch deletion without an explicit
+  request.
+- Revert with `git revert` (a new commit), never by rewriting history.
+- Do not close, rebase or force-push another author's branch or PR.
+
+### Releases
+
+- Tags and GitHub releases are human actions.
 
 ## Agents and skills
 

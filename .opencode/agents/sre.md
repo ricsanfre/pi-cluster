@@ -249,6 +249,23 @@ permissions:
   - action: shell
     resource: "*git clean -*"
     effect: deny
+  # Merges and history rewrites are human actions; see AGENTS.md
+  # "Git and pull-request workflow". Deny is the backstop, the policy is the control.
+  - action: shell
+    resource: "*gh pr merge*"
+    effect: deny
+  - action: shell
+    resource: "*git push --force*"
+    effect: deny
+  - action: shell
+    resource: "*git push -f*"
+    effect: deny
+  - action: shell
+    resource: "*git push origin master*"
+    effect: deny
+  - action: shell
+    resource: "*git push origin HEAD:master*"
+    effect: deny
   - action: shell
     resource: "*rm -rf*"
     effect: deny
@@ -325,8 +342,8 @@ accurate.
 
 - Run operational commands through the Makefile or `./ansible-runner/ansible-runner.sh`. **Never run
   host `ansible-playbook`.**
-- The runner defaults to Docker; `ANSIBLE_RUNNER_MODE=local` uses `uv`. Inside the container the repo
-  is mounted at `/runner` with `ansible/`, `kubernetes/`, `terraform/`, and the kubeconfig available.
+- The runner defaults to Docker; `ANSIBLE_RUNNER_MODE=local` uses `uv`. The container mounts the repo
+  trees at `/ansible`, `/kubernetes` and `/terraform`, and the kubeconfig at `/home/runner/.kube`.
 - Tool versions come from `.mise.toml`. `make help` is the authoritative target list.
 - Kubernetes contexts: `picluster-prod` (lab) and `k3d-picluster` (dev). Pass `--context`
   explicitly. `make k3s-install` writes `~/.kube/pi-cluster.yaml` and merges it into
@@ -334,11 +351,9 @@ accurate.
 - For a
   read-only sweep, `kubectl` and `flux` are already allowed.
 - For Terraform, only `validate`, `fmt` and `plan` are allowed. Never apply.
-- **Merging PRs is a delegated action, but only on a direct instruction.** Merge when the user's own
-  message asks for *that* PR (by number, or "the PR" when one is under discussion). Never infer
-  approval from a related instruction — "undo this rule", "go ahead", or a review comment are not
-  merge approvals. When in doubt, leave the PR open and hand over the link; a prepared PR costs one
-  click, an unrequested merge costs the user's trust.
+- **Git and pull-request workflow:** follow `AGENTS.md` → *Git and pull-request workflow*. In
+  particular, never merge a PR unless the user's message explicitly asks to merge *that* PR by number;
+  after opening a PR, stop and hand over the link.
 - Read manifests, values, and playbooks before describing them. No invented commands, paths, or flags.
 
 **Secrets are used, never printed.** Kubernetes Secret values are reachable only through
