@@ -1687,7 +1687,7 @@ The application can be defined using the following directory structure
     `base/registry-jaas.conf`
     ```
     SchemaRegistry-Props {
-        org.eclipse.jetty.jaas.spi.PropertyFileLoginModule required
+        org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule required
         file="/etc/auth/passwords"
         debug="true";
     };
@@ -1853,7 +1853,7 @@ The application can be defined using the following directory structure
           containers:
             - name: schema-registry
               imagePullPolicy: IfNotPresent
-              image: "docker.io/confluentinc/cp-schema-registry:7.9.2"
+              image: "docker.io/confluentinc/cp-schema-registry:8.4.1"
               env:
                 # Confluent Schema Registry configuration through environment variables that are translated to configuration options
                 # ref: https://docs.confluent.io/platform/current/installation/docker/config-reference.html#sr-long-configuration
@@ -1880,7 +1880,7 @@ The application can be defined using the following directory structure
                 # Set Schema Registry KafkaStore topic (unstead of using default _schemas)
                 - name: SCHEMA_REGISTRY_KAFKASTORE_TOPIC
                   value: confluent-schemas
-                - name: SCHEMA_REGISTRY_MASTER_ELIGIBILITY
+                - name: SCHEMA_REGISTRY_LEADER_ELIGIBILITY
                   value: "true"
                 - name: SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL
                   value: "backward"
@@ -1968,7 +1968,16 @@ The application can be defined using the following directory structure
 
     {{site.data.alerts.note}}
 
-    Schema Registry version is set indicated corresponding [schema-registry docker confluent image](https://hub.docker.com/r/confluentinc/cp-schema-registry) tag. In the previous YAML file version 7.9.2 is set.
+    Schema Registry version is set indicated corresponding [schema-registry docker confluent image](https://hub.docker.com/r/confluentinc/cp-schema-registry) tag. In the previous YAML file version 8.4.1 is set.
+
+    Confluent Platform 8.x changes to keep in mind:
+
+    - `master.eligibility` no longer exists: use `leader.eligibility` (`SCHEMA_REGISTRY_LEADER_ELIGIBILITY`).
+    - The embedded web server moved from Jetty 9 to Jetty 12, which renames the JAAS login module class to
+      `org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule`.
+    - Jetty 12 rejects HTTPS requests without a SNI header. This deployment listens on plain HTTP and TLS
+      terminates at Envoy Gateway, so it is not affected; direct HTTPS clients must use the
+      `schema-registry.${CLUSTER_DOMAIN}` hostname.
 
     {{site.data.alerts.end}}
 
@@ -2116,7 +2125,7 @@ Where:
 
     ```
     SchemaRegistry-Props {
-        org.eclipse.jetty.jaas.spi.PropertyFileLoginModule required
+        org.eclipse.jetty.security.jaas.spi.PropertyFileLoginModule required
         file="/tmp/passwords"
         debug="true";
     };

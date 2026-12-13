@@ -30,7 +30,7 @@ spec:
       containers:
         - name: schema-registry
           imagePullPolicy: IfNotPresent
-          image: "docker.io/confluentinc/cp-schema-registry:7.9.11"
+          image: "docker.io/confluentinc/cp-schema-registry:8.4.1"
           env:
             # Confluent Schema Registry configuration through environment variables that are translated to configuration options
             # ref: https://docs.confluent.io/platform/current/installation/docker/config-reference.html#sr-long-configuration
@@ -48,7 +48,8 @@ spec:
             #   value: "schema-registry-schema-registry"
             # - name: SCHEMA_REGISTRY_SCHEMA_REGISTRY_GROUP_ID
             #   value: "schema-registry-schema-registry"
-            - name: SCHEMA_REGISTRY_MASTER_ELIGIBILITY
+            # Confluent Platform 8.x: master.eligibility was replaced by leader.eligibility
+            - name: SCHEMA_REGISTRY_LEADER_ELIGIBILITY
               value: "true"
             # - name: SCHEMA_REGISTRY_HEAP_OPTS
             #   value: "-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0"
