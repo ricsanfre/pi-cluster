@@ -104,6 +104,98 @@ Notes:
 - Do not run `elasticsearch-shard remove-corrupted-data` unless partial recovery is worth stopping
   Elasticsearch; it is a last resort when no snapshot exists.
 
+### Corrupt translog on a write index (`TranslogCorruptedException`)
+
+Symptom: after an **unclean shutdown or power loss**, Elasticsearch starts and one or more *current
+write indices* (the ILM rollover target, for Fluentd `fluentd-<dataset>-default-00000N`) never become
+active. `_cluster/health` is `red` with `unassigned_primary_shards > 0`, and the ES log carries:
+
+```
+failed shard on node [...]: failed to recover from translog
+Caused by: org.elasticsearch.index.translog.TranslogCorruptedException:
+  translog from source [.../indices/<uuid>/0/translog/translog-306.tlog] is corrupted, translog truncated
+  ... or: operation size must be at least 4 but was: 0
+```
+
+This is a **translog** failure, not a segment failure: the committed Lucene files are usually intact,
+and `allocate_empty_primary` discards them. Compare the two sizes before deciding how much you care:
+
+```bash
+PW=...   # elastic superuser; see the credentials note in the section above
+kubectl -n elastic exec efk-es-default-0 -c elasticsearch -- curl -s -u "elastic:$PW" \
+  'localhost:9200/_cat/indices/<index>?v&h=index,health,status,docs.count,store.size'
+kubectl -n elastic exec efk-es-default-0 -c elasticsearch -- bash -c \
+  'du -sh /usr/share/elasticsearch/data/indices/<uuid>/0/{translog,index}'
+```
+
+1. Confirm no valid copy exists and that a snapshot covers the older history.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST "$ES/_cluster/allocation/explain" \
+  -d '{"index":"<index>","shard":0,"primary":true}'     # expect no_valid_shard_copy
+curl -s -u "elastic:$PW" "$ES/_snapshot/<repo>/<snapshot>?filter_path=snapshots.indices" \
+  | tr ',' '\n' | grep '<index>'
+```
+
+2. **Preserve history**: restore the last good snapshot under a `restored-` prefix. Restore with
+   `include_aliases:false` or the rollover alias (`fluentd-<dataset>`) would gain a second write index.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST \
+  "$ES/_snapshot/<repo>/<snapshot>/_restore?wait_for_completion=false" -d '{
+    "indices": "<index>",
+    "ignore_unavailable": true,
+    "include_global_state": false,
+    "include_aliases": false,
+    "rename_pattern": "(.+)",
+    "rename_replacement": "restored-$1",
+    "index_settings": {"index.number_of_replicas": 0}
+  }'
+# wait, then verify docs counts against the snapshot's end_time
+curl -s -u "elastic:$PW" "$ES/_cat/indices/restored-*?v&h=index,health,docs.count"
+```
+
+3. **Recover the live index**: re-initialise the shard empty. `node` is mandatory, and the loss is
+   accepted explicitly.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST "$ES/_cluster/reroute" -d '{
+  "commands": [
+    {"allocate_empty_primary": {"index": "<index>", "shard": 0,
+                                "node": "efk-es-default-0", "accept_data_loss": true}}
+  ]}'
+```
+
+Repeat steps 2–3 for each red write index (batch the `allocate_empty_primary` commands in one
+`_cluster/reroute`). Fluentd keeps retrying with bounded buffers, so it **replays its backlog** into
+the fresh index once the primary is active — expect the doc count to recover further than the
+snapshot alone.
+
+4. Verify: `unassigned_primary_shards` is 0, the alias still has `is_write_index=true`, and Fluentd
+   stops logging `read timeout reached` / `buffer overflow action=:drop_oldest_chunk`. Then let Flux
+   re-converge: `flux reconcile kustomization elastic-stack-app -n flux-system` (the ES health check
+   failing keeps every dependent Kustomization blocked).
+
+**Two dead ends** (observed 2026-12-13, ES 9.6.0) — do not burn time on them:
+
+- **Moving the `translog` directory aside does not work.** Recovery aborts with
+  `java.nio.file.NoSuchFileException: .../translog/translog.ckp`; a *valid* checkpoint is mandatory,
+  and ES only writes one itself when it opens a shard it considers clean.
+- **`elasticsearch-shard remove-corrupted-data` refuses to run while Elasticsearch is up**:
+  `failed to lock node's directory, is Elasticsearch still running? … Lock held by another program:
+  /usr/share/elasticsearch/data/node.lock`. Using it means a real stop (scale the `Elasticsearch` CR
+  nodeSet to 0, run the tool from a helper pod on the data PVC, scale back). It is only worth it when
+  the committed segments must be preserved — and note the ES 9 image ships `elasticsearch-shard`, not
+  the old `elasticsearch-translog`.
+
+Notes:
+
+- Replica shards that cannot be allocated on a single-node cluster (system indices with `replica=1`)
+  leave the cluster **yellow**. That is the healthy steady state here; check
+  `unassigned_primary_shards = 0` instead of insisting on green.
+- After such a recovery, Fluentd's ILM templates and policy are re-asserted on its next flush
+  (`Template '…' overwritten`, `Installing ILM policy`) — that is normal, not a rollback.
+
 ### Corrupted ext4 on the Longhorn data volume (`fsck`)
 
 Symptom: the ES pod is stuck in `Init` and the kubelet reports:
@@ -283,6 +375,7 @@ synced from Vault `secret/s3/elastic` through the `es-s3-snapshot-settings` Secr
 Read the admin password from the ECK secret without echoing it:
 
 ```bash
+# operator terminal only; agent sessions must use scripts/k8s-secret.py (ADR 0013)
 ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
 ES=https://elasticsearch.homelab.ricsanfre.com
 
@@ -389,6 +482,7 @@ Procedure:
 
 ```bash
 ES=https://efk-es-http.elastic.svc:9200
+# operator terminal only; agent sessions must use scripts/k8s-secret.py (ADR 0013)
 ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
 curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?filter_path=status,unassigned_primary_shards"
 curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/fluentd-*?v&h=index,docs.count&s=index"

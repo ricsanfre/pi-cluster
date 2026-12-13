@@ -101,7 +101,7 @@ References:
 - [`CLUSTER-010` Node Replacement Workflow](cluster/nodes-capacity.md#runbook-cluster-010)
 - [`CLUSTER-011` Planned Node Drain and Maintenance](cluster/nodes-capacity.md#runbook-cluster-011)
 - [`CLUSTER-012` Node Disk Pressure Response](cluster/nodes-capacity.md#runbook-cluster-012)
-- [`CLUSTER-014` Hung Node and etcd Quorum Loss Recovery](cluster/nodes-capacity.md#runbook-cluster-014)
+- [`CLUSTER-014` Hung Node and etcd Quorum Loss Recovery](cluster/nodes-capacity.md#runbook-cluster-014) — includes returning a node after hours of downtime (RTC-less clock, chrony)
 - [`CLUSTER-015` Raspberry Pi Under-Voltage and Power Triage](cluster/nodes-capacity.md#runbook-cluster-015)
 - [`CLUSTER-016` Node Image Cache and Disk Headroom](cluster/nodes-capacity.md#runbook-cluster-016)
 - [`CLUSTER-017` Live-Cluster OS Patch (Rolling)](cluster/nodes-capacity.md#runbook-cluster-017)
@@ -185,7 +185,7 @@ References:
 
 #### Elastic and Logging
 
-- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards/data-stream recovery and ext4 `fsck` on a Longhorn volume
+- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards/data-stream recovery, corrupt-translog write-index recovery, and ext4 `fsck` on a Longhorn volume
 - `ELASTIC-002` Kibana Unavailability Triage
 - `ELASTIC-003` Fluent Bit and Fluentd Ingestion Failure
 - `ELASTIC-004` ILM and Index Template Drift Recovery
