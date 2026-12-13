@@ -2,7 +2,7 @@
 # kubernetes/platform/kube-prometheus-stack/k3s-mixins/build/Dockerfile: everything is generated
 # inside the image from the pin, and the final stage is `scratch` so `docker build --output`
 # only carries the artifacts back.
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 
 WORKDIR /build
 
