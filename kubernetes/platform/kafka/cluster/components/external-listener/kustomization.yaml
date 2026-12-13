@@ -5,6 +5,7 @@ resources:
   - certificate.yaml
   - gateway.yaml
   - tls-route.yaml
+  - peer-authentication.yaml
 
 patches:
 - target:
