@@ -34,7 +34,7 @@ sequenceDiagram
 
     {{site.data.alerts.end}}
 
--   For those applications not providing their own authentication capability (i.e. Longhorn, Prometheus, Alertmanager, Hubble, Kafdrop), Pi Cluster uses Envoy Gateway native OpenID Connect authentication.
+-   For those applications not providing their own authentication capability (i.e. Longhorn, Prometheus, Alertmanager, Hubble), Pi Cluster uses Envoy Gateway native OpenID Connect authentication.
   Authentication is enforced directly at the gateway through `SecurityPolicy` resources attached to the corresponding `HTTPRoute`, with Keycloak acting as the identity provider.
   See [Envoy Gateway - OIDC Authentication](/docs/envoy-gateway/#oidc-authentication) for the detailed routing and policy model.
 
@@ -1061,7 +1061,7 @@ For example, for Longhorn:
 - Home URL: `https://longhorn.${CLUSTER_DOMAIN}`
 - Web Origins: `https://longhorn.${CLUSTER_DOMAIN}`
 
-The same pattern applies to other protected dashboards such as Hubble, Kafdrop, Prometheus and Alertmanager, each one with its own hostname and callback URL.
+The same pattern applies to other protected dashboards such as Hubble, Prometheus and Alertmanager, each one with its own hostname and callback URL.
 
 ### Protect routes with SecurityPolicy
 
@@ -1094,7 +1094,6 @@ The same pattern is used in this repository for:
 
 - Longhorn
 - Hubble
-- Kafdrop
 - Prometheus
 - Alertmanager
 

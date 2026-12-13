@@ -126,7 +126,7 @@ resources:
 | `observability` | tuned kube-prometheus-stack + Grafana + k3s mixins + external scrape configs | — |
 | `logging` | Loki single-binary + Fluent Bit | — |
 | `tracing` | Tempo + OpenTelemetry Collector | — |
-| `messaging` | Strimzi, schema-registry, kafdrop and kafbat-ui | — |
+| `messaging` | Strimzi, schema-registry and kafbat-ui | — |
 | `data` | MongoDB/Valkey operators + shared database resources | — |
 | `keycloak` | Keycloak + PostgreSQL + Terraform config | `cnpg`, `secrets` |
 | `velero` | Velero backup/restore + CSI snapshotter | `secrets` |
