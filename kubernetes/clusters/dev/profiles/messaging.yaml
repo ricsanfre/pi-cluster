@@ -65,29 +65,6 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: kafdrop-app
-  namespace: flux-system
-spec:
-  interval: 30m
-  targetNamespace: kafka
-  sourceRef:
-    kind: GitRepository
-    name: flux-system
-  dependsOn:
-    - name: schema-registry-app
-    - name: kafka-cluster-app
-  path: ./kubernetes/platform/kafka/kafdrop/overlays/dev
-  prune: true
-  wait: true
-  postBuild:
-    substituteFrom:
-      - kind: ConfigMap
-        name: cluster-settings
-
----
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
   name: kafbat-ui-app
   namespace: flux-system
 spec:

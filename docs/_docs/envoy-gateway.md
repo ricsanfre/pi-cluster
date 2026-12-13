@@ -445,7 +445,7 @@ Procedure in Keycloak documentation: [Keycloak: Creating an OpenID Connect clien
   Provide the following basic configuration:
 
   - Client Type: `OpenID Connect`
-  - Client ID: application specific value, for example `longhorn`, `kafdrop`, `hubble`, `prometheus` or `alertmanager`
+  - Client ID: application specific value, for example `longhorn`, `hubble`, `prometheus` or `alertmanager`
 
   Click `Next`.
 
@@ -480,7 +480,6 @@ Procedure in Keycloak documentation: [Keycloak: Creating an OpenID Connect clien
   Equivalent callback URLs for other protected applications are:
 
   - Hubble: `https://hubble.${CLUSTER_DOMAIN}/oauth2/callback`
-  - Kafdrop: `https://kafdrop.${CLUSTER_DOMAIN}/oauth2/callback`
   - Prometheus: `https://prometheus.${CLUSTER_DOMAIN}/oauth2/callback`
   - Alertmanager: `https://alertmanager.${CLUSTER_DOMAIN}/oauth2/callback`
 
@@ -536,7 +535,6 @@ This same pattern is currently used for other dashboards such as:
 
 - Hubble
 - Longhorn
-- Kafdrop
 - Prometheus
 - Alertmanager
 

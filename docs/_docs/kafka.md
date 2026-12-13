@@ -1,7 +1,7 @@
 ---
 title: Kafka
 permalink: /docs/kafka/
-description: How to deploy Kafka in a Kubernetes cluster. Using Strimzi Kafka Operator to streamline the deployment. How to configure external access and secure it using SASL/SCRAM authentication and ACL authorization. How to integrate Schema Registry and Kafka UI (Kafdrop)
+description: How to deploy Kafka in a Kubernetes cluster. Using Strimzi Kafka Operator to streamline the deployment. How to configure external access and secure it using SASL/SCRAM authentication and ACL authorization. How to integrate Schema Registry and Kafka UI (Kafbat)
 last_modified_at: "27-03-2026"
 
 ---
@@ -1745,7 +1745,7 @@ The application can be defined using the following directory structure
       name: schema-registry-passwords
     stringData:
       passwords: |
-        kafdrop: supers1creto, user, developer
+        kafbat: supers1creto, user, developer
         probe: s1cret0, user, developer
         client: s1cret0, user, developer
     ```
@@ -2048,7 +2048,7 @@ The application can be defined using the following directory structure
         `schema-registry.${CLUSTER_DOMAIN}` must resolve to the Envoy Gateway load balancer IP.
         External-DNS can be configured to automatically publish the hostname from the `HTTPRoute`. See [DNS (CoreDNS and External-DNS) - Gateway API support](/docs/kube-dns/#gateway-api-support).
 
-    TLS is terminated at the shared Envoy Gateway listener. Unlike Kafdrop and other web UIs, Schema Registry is not protected by Envoy Gateway OIDC in this repository. Authentication remains enforced by Schema Registry itself through HTTP Basic Auth when the `rest-api-security` component is enabled.
+    TLS is terminated at the shared Envoy Gateway listener. Unlike the web UIs, Schema Registry is not protected by Envoy Gateway OIDC in this repository. Authentication remains enforced by Schema Registry itself through HTTP Basic Auth when the `rest-api-security` component is enabled.
     {{site.data.alerts.end}}
 
 -   Overlay Kustomization file
@@ -2385,7 +2385,7 @@ To execute python code, first a virtual environment needs to be configured
 
     To get list of all schemas execute the following
     ```shell
-    $ curl -k --silent -u kafdrop:${SCHEMA_REGISTRY_PASSWD} https://schema-registry.${CLUSTER_DOMAIN}/subjects | jq .
+    $ curl -k --silent -u client:${SCHEMA_REGISTRY_PASSWD} https://schema-registry.${CLUSTER_DOMAIN}/subjects | jq .
     [
       "test-topic-avro-value"
     ]
@@ -2393,7 +2393,7 @@ To execute python code, first a virtual environment needs to be configured
     To get details of the `test-topic-avro-value` schema execute the following:
 
     ```shell
-    $ curl -k --silent -u kafdrop:${SCHEMA_REGISTRY_PASSWD} https://schema-registry.${CLUSTER_DOMAIN}/subjects/test-topic-avro-value/versions/1 | jq .
+    $ curl -k --silent -u client:${SCHEMA_REGISTRY_PASSWD} https://schema-registry.${CLUSTER_DOMAIN}/subjects/test-topic-avro-value/versions/1 | jq .
     {
       "subject": "test-topic-avro-value",
       "version": 1,
@@ -2403,425 +2403,6 @@ To execute python code, first a virtual environment needs to be configured
     ```
 
 
-
-## Kafka UI (Kafdrop)
-
-[Kafdrop](https://github.com/obsidiandynamics/kafdrop) is a web UI for viewing Kafka topics and browsing consumer groups. The tool displays information such as brokers, topics, partitions, consumers, and lets you view messages.
-
-Even when helm chart source code is available in Kafdrop's repository, it is not hosted in any official helm repository. Instead of self-hosting that chart, Pi Cluster deploys Kafdrop as a packaged Kustomize application. The production overlay combines a base `Deployment` and `Service` with optional components for Kafka security, Schema Registry integration, and Gateway API exposure through Envoy Gateway.
-
-### Kustomize Kafdrop application
-
-The application has the following directory structure
-
-```shell
-└── kafdrop
-    ├── base
-    │   ├── deployment.yaml
-    │   ├── service.yaml
-    │   ├── route.yaml
-    │   ├── kafka-secrets.yaml
-    │   ├── kafka-user.yaml
-    │   └── kustomization.yaml
-    └── overlays
-        ├── dev
-        │   └── kustomization.yaml
-        └── prod
-            └── kustomization.yaml
-```
-
--   Kustomization base file
-
-    `base/kustomization.yaml`
-    ```yaml
-    apiVersion: kustomize.config.k8s.io/v1beta1
-    kind: Kustomization
-    resources:
-      - deployment.yaml
-      - service.yaml
-      - ingress.yaml
-    ```
-
--   Secrets (Kafka Credentials and Kafka Properties containing SASL/SCRAM and JAAS Config)
-
-    `base\kafka-secrets.yaml`
-    ```yaml
-    ---
-    apiVersion: v1
-    kind: Secret
-    metadata:
-      name: kafdrop-kafka-secret
-    stringData:
-      username: kafdrop
-      password: supers1cret0
-    ---
-    apiVersion: v1
-    kind: Secret
-    metadata:
-      name: kafdrop-schema-registry-secret
-    stringData:
-      username: kafdrop
-      password: supers1cret0
-    ---
-    apiVersion: v1
-    kind: Secret
-    metadata:
-      name: schema-registry-jaas-config
-    stringData:
-      kafka.properties: |
-          security.protocol=SASL_PLAINTEXT
-          sasl.mechanism=SCRAM-SHA-512
-          sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=kafdrop password=supers1cret0;
-    ```
--   Kafka configuration: Kafdrop User creation.
-    Create `kafdrop` user with read-only permissions.
-
-    `base\kafka-user.yaml`
-    ```yaml
-    apiVersion: kafka.strimzi.io/v1
-    kind: KafkaUser
-    metadata:
-      name: kafdrop
-      labels:
-        strimzi.io/cluster: cluster
-    spec:
-      authentication:
-        type: scram-sha-512
-        password:
-          valueFrom:
-            secretKeyRef:
-              name: kafdrop-kafka-secret
-              key: password
-      authorization:
-        type: simple # Authorization using ACLS
-        acls:
-          - resource:
-              type: topic
-              name: "*"
-              patternType: literal
-            operations:
-              - Read
-              - Describe
-            host: "*"
-          - resource:
-              type: group
-              name: "*"
-              patternType: literal
-            operations:
-              - Read
-              - Describe
-            host: "*"
-          - resource:
-              type: cluster
-            operations:
-              - Read
-              - Describe
-            host: "*"
-          - resource:
-              type: transactionalId
-              name: "*"
-              patternType: literal
-            operations:
-              - Read
-              - Describe
-            host: "*"
-    ```
-
--   Deployment
-
-    `base/deployment.yaml`
-    ```yaml
-    apiVersion: apps/v1
-    kind: Deployment
-    metadata:
-      labels:
-        app.kubernetes.io/instance: kafdrop
-        app.kubernetes.io/name: kafdrop
-      name: kafdrop
-    spec:
-      replicas: 1
-      selector:
-        matchLabels:
-          app.kubernetes.io/instance: kafdrop
-          app.kubernetes.io/name: kafdrop
-      template:
-        metadata:
-          labels:
-            app.kubernetes.io/instance: kafdrop
-            app.kubernetes.io/name: kafdrop
-        spec:
-          containers:
-          - name: kafdrop
-            image: obsidiandynamics/kafdrop:4.2.0
-            imagePullPolicy: Always
-            ports:
-            - containerPort: 9000
-              name: http
-              protocol: TCP
-            env:
-              # Kafka
-            - name: KAFKA_BROKERCONNECT
-              value: cluster-kafka-bootstrap:9092
-              # Kafka security credentials in kafka.properties file
-            - name: KAFKA_PROPERTIES_FILE
-              value: /etc/kafdrop/kafka.properties
-              # Schema Registry credential
-            - name: REGISTRY_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: kafdrop-schema-registry-secret
-                  key: password
-            - name: JVM_OPTS
-              value: -Xms32M -Xmx64M
-            - name: JMX_PORT
-              value: "8686"
-            - name: SERVER_PORT
-              value: "9000"
-              # Schema Registry connection
-            - name: CMD_ARGS
-              value: --schemaregistry.connect=http://schema-registry:8081 --schemaregistry.auth=kafdrop:${REGISTRY_PASSWORD}
-            readinessProbe:
-              failureThreshold: 3
-              httpGet:
-                path: /actuator/health
-                port: http
-                scheme: HTTP
-              initialDelaySeconds: 20
-              periodSeconds: 5
-              successThreshold: 1
-              timeoutSeconds: 10
-            livenessProbe:
-              failureThreshold: 3
-              httpGet:
-                path: /actuator/health
-                port: http
-                scheme: HTTP
-              initialDelaySeconds: 180
-              periodSeconds: 30
-              successThreshold: 1
-              timeoutSeconds: 10
-            resources:
-              requests:
-                cpu: 1m
-                memory: 128Mi
-            # Mount kafka.properties in /etc/kafdrop
-              - name: kafdrop-config
-                mountPath: /etc/kafdrop
-          volumes:
-            - name: kafdrop-config
-              secret:
-                secretName: kafdrop-config
-                defaultMode: 0644
-    ```
-
-    {{site.data.alerts.note}}
-
-    Kafdrop version is set indicated corresponding [kafdrop docker image](https://hub.docker.com/r/obsidiandynamics/kafdrop) tag. In the previous YAML file version 4.2.0 is set.
-
-    {{site.data.alerts.end}}
-
--   Service
-
-  `base/service.yaml`
-    ```yaml
-    apiVersion: v1
-    kind: Service
-    metadata:
-      name: kafdrop
-      labels:
-        app.kubernetes.io/instance: kafdrop
-        app.kubernetes.io/name: kafdrop
-    spec:
-      ports:
-      - port: 9000
-        targetPort: 9000
-        name: kafdrop
-        protocol: TCP
-      selector:
-        app.kubernetes.io/instance: kafdrop
-        app.kubernetes.io/name: kafdrop
-      type: ClusterIP
-    ```
-
--   Gateway API route component
-
-    Kafdrop is exposed through Envoy Gateway using a dedicated hostname. The following `HTTPRoute` resource is used to route traffic from Envoy Gateway to Kafdrop service.
-
-    `base/route.yaml`
-    ```yaml
-    apiVersion: gateway.networking.k8s.io/v1
-    kind: HTTPRoute
-    metadata:
-      name: kafdrop
-    spec:
-      hostnames:
-      - kafdrop.${CLUSTER_DOMAIN}
-      parentRefs:
-      - group: gateway.networking.k8s.io
-        kind: Gateway
-        name: public-gateway
-        namespace: envoy-gateway-system
-      rules:
-      - backendRefs:
-         - name: kafdrop
-           port: 9000
-        matches:
-        - path:
-            type: PathPrefix
-            value: /
-    ```
-
-    Optionally authentication can be enforced by Envoy Gateway using OIDC and Keycloak. In that case, the following additional resources need to be applied:
-
-    `components/route/oauth2-external-secret.yaml`
-    ```yaml
-    apiVersion: external-secrets.io/v1
-    kind: ExternalSecret
-    metadata:
-      name: kafdrop-oauth2-externalsecret
-    spec:
-      secretStoreRef:
-        name: vault-backend
-        kind: ClusterSecretStore
-      target:
-        name: kafdrop-oauth2-externalsecret
-      data:
-      - secretKey: client-id
-        remoteRef:
-          key: kafdrop/oauth2
-          property: client-id
-      - secretKey: client-secret
-        remoteRef:
-          key: kafdrop/oauth2
-          property: client-secret
-    ```
-
-    `components/route/security-policy.yaml`
-    ```yaml
-    apiVersion: gateway.envoyproxy.io/v1alpha1
-    kind: SecurityPolicy
-    metadata:
-      name: kafdrop
-    spec:
-      targetRefs:
-        - group: gateway.networking.k8s.io
-          kind: HTTPRoute
-          name: kafdrop
-      oidc:
-        provider:
-          issuer: "https://iam.${CLUSTER_DOMAIN}/realms/picluster"
-        clientIDRef:
-          name: kafdrop-oauth2-externalsecret
-        clientSecret:
-          name: kafdrop-oauth2-externalsecret
-        redirectURL: "https://kafdrop.${CLUSTER_DOMAIN}/oauth2/callback"
-        logoutPath: "/kafdrop/logout"
-    ```
-
-    {{site.data.alerts.note}}
-
-    Substitute variables (`${var}`) in the above yaml files before deploying the application.
-    -   Replace `${CLUSTER_DOMAIN}` by  the domain name used in the cluster. For example: `homelab.ricsanfre.com`
-        `kafdrop.${CLUSTER_DOMAIN}` must resolve to the Envoy Gateway load balancer IP.
-        External-DNS can be configured to automatically publish the hostname from the `HTTPRoute`. See [DNS (CoreDNS and External-DNS) - Gateway API support](/docs/kube-dns/#gateway-api-support).
-
-    TLS is terminated at the shared Envoy Gateway listener. Authentication is enforced by the `SecurityPolicy`, which redirects unauthenticated users to Keycloak and forwards them back to `https://kafdrop.${CLUSTER_DOMAIN}` after login.
-
-    See [Envoy Gateway - OIDC authentication](/docs/envoy-gateway/#oidc-authentication) and [Identity and Access Management - Protecting Applications with Envoy Gateway](/docs/sso/#protecting-applications-with-envoy-gateway) for the detailed OIDC flow.
-
-    {{site.data.alerts.end}}
-
--   Overlay Kustomization file
-
-    `overlays/dev/kustomization.yaml`
-    ```yaml
-    apiVersion: kustomize.config.k8s.io/v1beta1
-    kind: Kustomization
-    namespace: kafka
-
-    resources:
-      - ../../base
-    ```
-
-{{site.data.alerts.important}}
-
-Kustomize packaged application for deploying Kafdrop using FluxCD can be found in Pi Cluster GitHub repo: [kafdrop-app]({{site.git_address}}/tree/master/kubernetes/platform/kafka/kafdrop). It structure is slightly different from the ones documented here:
--   It uses External Secrets to extract all passwords dynamically from Hashicorp Vault and generate the needed Kubernetes Secrets
--   It use [Kustomize Component](https://kubectl.docs.kubernetes.io/guides/config_management/components/) concept so, Kafdrop can be deployed with a secured Kafka (SASL/SCRAM) or not secured Kafka. Also optionally it can be installed with Schema Registry support which REST API is not secured or secured with HTTP Basic Auth.
-
-{{site.data.alerts.end}}
-
-
-### Kafdrop Application Configuration Details
-
-#### Kafka Access Configuration
-
-Kafdrop has to be configured to use Kafka authentication/authorization mechanism (SASL/SCRAM and ACL) to access Kafka
-
--   Kafka Configuration: A specific `KafkaUser`, `kafdrop`, is created with ACLs granting read-only access to all Kafka resources (topics, consumer groups, etc.)
-
--   Kafdrop Kafka access configuration: To access using SASL/SCRAM authentication the following configuration need to be provided
-
-    `KAFKA_BROKERCONNECT` pointing to Strimzi's Kafka bootstrap service (`cluster-kafka-bootstrap:9092`)
-    `KAFKA_PROPERTIES_FILE` pointing to `kafka.properties` file containing Kafka access details (SASL protocol, mechanism and credentials)
-
-    Where `kafka.properties` file is mounted as POD volume from a Secret:
-
-    ```properties
-    security.protocol=SASL_PLAINTEXT
-    sasl.mechanism=SCRAM-SHA-512
-    sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=kafdrop password=supers1cret0;
-    ```
-
-
-#### Schema Registry Access Configuration
-
-Access to Schema registry need to be configured as kafdrop command line arguments:
-
-`--schemaregistry.connect=http://schema-registry:8081` 
-
-If HTTP Basic Auth is configured in Schema Registry additional:
-
-`--schemaregistry.auth=user:password`
-
-Both options are provided to Kafdrop Docker image via environment variable `CMD_ARGS`
-
-In the production overlay, the `schema-registry-secure` component retrieves the password from Vault and patches the deployment with:
-
-```shell
---schemaregistry.connect=http://schema-registry:8081 --schemaregistry.auth=kafdrop:$REGISTRY_PASSWORD
-```
-
-#### External Access Configuration
-
-Kafdrop external access is implemented using Envoy Gateway instead of NGINX Ingress.
-
--   The `HTTPRoute` named `kafdrop` exposes `https://kafdrop.${CLUSTER_DOMAIN}` and forwards traffic to the `kafdrop` service on port `9000`.
--   The Envoy Gateway `SecurityPolicy` named `kafdrop` protects that route with Keycloak OIDC authentication.
--   The `kafdrop-oauth2-externalsecret` resource retrieves the Keycloak client id and secret from Vault path `kafdrop/oauth2`.
-
-This dedicated-hostname approach avoids path rewrite issues and keeps TLS termination and authentication centralized at Envoy Gateway.
-
-
-### Kafdrop Installation
-
--   Step 1: Install Kafdrop application
-
-    ```shell
-    kubectl kustomize kafdrop | kubectl apply -f -
-    ```
-
--   Step 2: Check Kafdrop started
-
-    ```shell
-    kubectl logs kafdrop-<podid> -n kafka
-    ```
-
--   Step 3: Confirm that the deployment succeeded by opening UI:
-
-    `https://kafdrop.${CLUSTER_DOMAIN}`
-
-  
 
 ## Kafka UI (Kafbat)
 
@@ -3073,7 +2654,7 @@ spec:
 ```
 
 TLS terminates at the shared Envoy Gateway listener (`*.${CLUSTER_DOMAIN}` certificate) and ExternalDNS
-creates the `kafka` record. Unlike Kafdrop, Kafbat is **not** protected by an Envoy Gateway
+creates the `kafka` record. Kafbat is **not** protected by an Envoy Gateway
 `SecurityPolicy`: the OIDC flow runs inside Kafbat so that it can read the user roles.
 
 ### Kafbat UI Installation
@@ -3124,6 +2705,5 @@ creates the `kafka` record. Unlike Kafdrop, Kafbat is **not** protected by an En
 
 - [Strimzi documentation](https://strimzi.io/docs/operators/latest/overview)
 - [Strimzi-Kafka-Operator GitHub repository](https://github.com/strimzi/strimzi-kafka-operator/)
-- [Kafdrop-Kafka Web UI](https://github.com/obsidiandynamics/kafdrop)
 - [Kafbat UI](https://github.com/kafbat/kafka-ui)
 - [Confluent Schema Registry doc](https://docs.confluent.io/platform/current/schema-registry/index.html)

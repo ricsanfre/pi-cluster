@@ -119,7 +119,7 @@ spec:
 
 **What Terraform manages:**
 - Realm configuration (replacing `keycloak-config-cli`)
-- OIDC clients (Grafana, Kafdrop, e-commerce)
+- OIDC clients (Grafana, Kafbat, e-commerce)
 - Users and groups
 - Client roles and scopes
 - Identity provider settings
@@ -142,7 +142,6 @@ terraform/
 │   └── users/
 └── keycloak/resources/
     ├── realm/realm.json
-    ├── clients/kafdrop.json
     ├── clients/kafbat-ui.json
     ├── groups/admin.json
     ├── scopes/roles-id-token.json
