@@ -205,6 +205,7 @@ done
 | `Connection timed out during banner exchange` | **TCP connects but userspace is hung** — kernel alive, no sshd. This runbook. |
 | `Connection refused` | Host alive, sshd not running |
 | `No route to host` / connect timeout | Host down, or the link/segment is down |
+| SSH works, node `NotReady`, k3s log `x509: certificate … is not yet valid` | Host up but its **clock is behind** after a long power-off — see "Returning a node after hours of downtime" below |
 
 3. Confirm quorum loss from a surviving control-plane node.
 
@@ -296,6 +297,56 @@ Rollback:
    `CLUSTER-002`. Never delete or re-initialise etcd data to force an election.
 3. If under-voltage persists after the node is up, replace the power supply or cable before returning it
    to service. A throttled control-plane node will hang again under load.
+
+### Returning a node after hours of downtime
+
+**The Raspberry Pis have no RTC.** A node that was powered off for hours boots with its clock frozen at
+the moment it lost power, and `k3s` starts before NTP has corrected it. The node then rejects every
+peer certificate issued after that timestamp:
+
+```
+Failed to authenticate request from 10.0.0.20:42454: [… failed: x509: certificate has expired or is
+not yet valid: current time 2026-12-12T15:24:09Z is before 2026-12-13T08:52:25Z]
+"Unable to authenticate the request" err="[invalid bearer token, service account token is not valid yet]"
+```
+
+The node stays `NotReady` while the apiserver keeps answering 401. This is **not** a certificate
+problem — do not rotate or delete certs.
+
+1. Confirm the clock, do not assume it.
+
+```bash
+ssh <node> 'date -u; timedatectl | head -3; sudo -n chronyc tracking | head -4'
+```
+
+`System time` far in the past plus `Reference ID: 00000000` means "not synced yet", not "broken".
+
+2. Wait for `chrony` to step it. The `ricsanfre.ntp` role renders `makestep 1 3` and the nodes sync to
+   `10.0.0.1` (`/etc/chrony/chrony.conf`), so chrony steps the clock upward within ~2 minutes of
+   receiving three good samples (observed: a 22.8 h step at the third poll). Watch
+   `sudo -n chronyc sources` for `^*` against `gateway.homelab.ricsanfre.com`.
+
+3. If it has not stepped after ~10 minutes, force it, then restart the unit if it gave up early.
+
+```bash
+ssh <node> 'sudo -n chronyc makestep && sudo -n systemctl restart k3s'
+kubectl get node <node>
+```
+
+4. Expect a short burst of churn **after** the rejoin: the raft log catch-up raises `slow_apply`
+   (72/min observed against a 1.3 baseline) and leader-elected controllers restart for ~30–90 s with
+   `Failed to renew lease … context deadline exceeded` and
+   `server is currently unable to handle the request`. Let it settle; do not chase the individual
+   controller restarts and do not reconcile in that window.
+
+```bash
+ssh node3 'sudo -n journalctl -u k3s --since "-15 min" --no-pager | grep -c "sending buffer is full"'
+kubectl get --raw '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=sum(rate(etcd_server_slow_apply_total%5B5m%5D))*60'
+```
+
+Do **not** "fix" a long absence by removing the etcd member or deleting the `Node` object: a removed
+member cannot be re-added (it needs a full k3s reinstall), and the raft-buffer warnings disappear on
+their own as soon as the node rejoins.
 
 References:
 
