@@ -54,3 +54,7 @@
 # Operational status (rolling per-cluster status; session context, never committed)
 /operational-status/*/cluster-status.md
 /operational-status/*/incidents/
+
+# Python bytecode from scripts/ checks
+__pycache__/
+*.pyc

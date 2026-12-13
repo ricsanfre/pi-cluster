@@ -30,3 +30,8 @@ jobs:
 
       - name: Check the runner tool versions match .mise.toml.
         run: python3 scripts/check-runner-versions.py
+
+      - name: Validate the Secret-access helper.
+        run: |
+          python3 -m py_compile scripts/k8s-secret.py
+          XDG_STATE_HOME="$(mktemp -d)" python3 scripts/k8s-secret.py selftest
