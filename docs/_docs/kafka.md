@@ -2896,7 +2896,10 @@ yamlApplicationConfig:
       client:
         keycloak:
           clientId: kafbat-ui
-          scope: openid profile email
+          scope:
+            - openid
+            - profile
+            - email
           issuer-uri: https://iam.${CLUSTER_DOMAIN}/realms/picluster
           user-name-attribute: preferred_username
           client-name: Keycloak
