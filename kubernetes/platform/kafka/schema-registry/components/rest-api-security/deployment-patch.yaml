@@ -33,14 +33,21 @@
         name: schema-registry-auth-secret
         key: password
 # Update Readiness Probe
+# The 8.x image (UBI9 minimal) no longer ships curl/wget, so the authenticated
+# check uses bash's /dev/tcp. It still verifies Basic auth (200 -> ready,
+# 401/5xx or connection error -> not ready).
 - op: add
   path: /spec/template/spec/containers/0/readinessProbe/exec
   value:
     command:
-      - /bin/sh
+      - /bin/bash
       - -c
       - |
-        curl -G --fail --silent --output /dev/null -u $PROBE_USER:$PROBE_PASSWD localhost:8081
+        exec 3<>/dev/tcp/127.0.0.1/8081
+        printf 'GET / HTTP/1.1\r\nHost: localhost\r\nAuthorization: Basic %s\r\nConnection: close\r\n\r\n' \
+          "$(printf '%s:%s' "$PROBE_USER" "$PROBE_PASSWD" | base64)" >&3
+        read -r status <&3
+        case "$status" in *" 200 "*) exit 0 ;; *) exit 1 ;; esac
 - op: remove
   path: /spec/template/spec/containers/0/readinessProbe/httpGet
 
