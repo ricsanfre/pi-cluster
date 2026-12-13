@@ -28,10 +28,14 @@ spec:
           # 8.x 1Gi limit was already at 998Mi and OOMs as soon as Lucene merges
           # under write load. Requests equal limits so ECK's resources-aware
           # management sizes the heap (1Gi) from the limit.
+          # The CPU request is what ResourcesAwareManagement needs to compute
+          # capacity (`no CPU request or limit set` disables it); no CPU limit on
+          # purpose - Elasticsearch must not be CFS-throttled during merges.
           containers:
           - name: elasticsearch
             resources:
               requests:
+                cpu: "500m"
                 memory: "2Gi"
               limits:
                 memory: "2Gi"
