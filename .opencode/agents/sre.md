@@ -249,11 +249,12 @@ permissions:
   - action: shell
     resource: "*git clean -*"
     effect: deny
-  # Merges and history rewrites are human actions; see AGENTS.md
-  # "Git and pull-request workflow". Deny is the backstop, the policy is the control.
+  # Merges are human decisions; see AGENTS.md "Git and pull-request workflow".
+  # The merge command asks for confirmation; force-push and direct pushes to
+  # master stay denied.
   - action: shell
     resource: "*gh pr merge*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "*git push --force*"
     effect: deny
@@ -351,9 +352,12 @@ accurate.
 - For a
   read-only sweep, `kubectl` and `flux` are already allowed.
 - For Terraform, only `validate`, `fmt` and `plan` are allowed. Never apply.
-- **Git and pull-request workflow:** follow `AGENTS.md` → *Git and pull-request workflow*. In
-  particular, never merge a PR unless the user's message explicitly asks to merge *that* PR by number;
-  after opening a PR, stop and hand over the link.
+- **Git and pull-request workflow:** follow `AGENTS.md` → *Git and pull-request workflow*. After
+  opening a PR, stop and hand over the link.
+- **Merge protocol.** Merge only when the user's message names the PR to merge (its number, or "the
+  PR" while it is the subject). Before running the merge, restate the PR number, its title, and the
+  instruction you are acting on; if they do not match, stop. Never merge as part of a batch, a
+  reconcile, or a mid-rollout fix, and never merge twice for one instruction.
 - Read manifests, values, and playbooks before describing them. No invented commands, paths, or flags.
 
 **Secrets are used, never printed.** Kubernetes Secret values are reachable only through

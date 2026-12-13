@@ -435,6 +435,8 @@ This section is the normative Git policy for every agent and contributor. Agent-
   The following are **not** merge approvals: "go ahead", "proceed", "approved", "the plan is
   approved", "merge-then-reconcile" (that authorizes a rollout method, not a merge), a design
   decision, or a review comment.
+- Before running the merge, restate the PR number, its title and the instruction being acted on. If
+  they do not match, stop. Never merge as part of a batch, a reconcile, or a mid-rollout fix.
 - Need a fix mid-rollout? Open a PR and stop again.
 - Merging is destructive from the agent's side. Treat it like `kubectl delete`: state what will
   change, then wait.
