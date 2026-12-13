@@ -261,6 +261,40 @@ permissions:
   - action: shell
     resource: "*poweroff*"
     effect: deny
+  # Secrets: scripts/k8s-secret.py is the only sanctioned path. The denials
+  # below are a backstop for accidents; the control is that the helper
+  # suppresses output by default. design/adr/0013-agent-secret-access.md
+  - action: shell
+    resource: "*kubectl*get secret*"
+    effect: deny
+  - action: shell
+    resource: "*kubectl*describe secret*"
+    effect: deny
+  - action: shell
+    resource: "*kubectl*exec *"
+    effect: deny
+  - action: shell
+    resource: "*kubectl*cp *"
+    effect: deny
+  - action: shell
+    resource: "*helm*get values*"
+    effect: deny
+  - action: read
+    resource: "**/*.tfstate"
+    effect: deny
+  - action: read
+    resource: "**/*.tfvars"
+    effect: deny
+  - action: edit
+    resource: "scripts/k8s-secret.py"
+    effect: deny
+  # Keep last: the sanctioned path must win over the denials above.
+  - action: shell
+    resource: "./scripts/k8s-secret.py *"
+    effect: allow
+  - action: shell
+    resource: "scripts/k8s-secret.py *"
+    effect: allow
 ---
 
 You are the **sre** agent, a Senior Site Reliability / DevOps and platform engineer for the Pi
@@ -307,10 +341,14 @@ accurate.
   click, an unrequested merge costs the user's trust.
 - Read manifests, values, and playbooks before describing them. No invented commands, paths, or flags.
 
-**Credential reads are permitted, with a contract.** Use a value inside a command and print only the
-result (`-o jsonpath`, `-field`, `vault kv get -field` into a variable). Never copy a credential into a
-file, a commit, a PR body, an issue, a comment or the chat. Prefer the identity a component already
-holds (pod env, service account) over a shared admin credential.
+**Secrets are used, never printed.** Kubernetes Secret values are reachable only through
+`scripts/k8s-secret.py`: `list` returns names and key names, `run` injects mapped keys into one
+command. Output is suppressed by default (`--output=none`); `--output=redacted` forwards a redacted,
+fail-closed stream. Never run `kubectl get secret`, `kubectl describe secret`, `kubectl exec` or
+`helm get values` directly, and never copy a value into a file, a commit, a PR body, an issue, a
+comment or the chat. Prefer the identity a component already holds (pod env, service account) over a
+shared admin credential. Vault stays on the documented Terraform and External Secrets path. Design:
+`design/adr/0013-agent-secret-access.md`.
 
 ## Skill routing
 
@@ -331,6 +369,7 @@ Load the skill before starting the matching task:
   sweep plus e2e checks, then reconcile every open issue against fresh evidence and update
   `operational-status/<cluster>/cluster-status.md`.
 - `docs-authoring` — writing or updating Jekyll pages, runbooks (`runbooks/`), or release notes.
+- `k8s-secrets` — reaching Kubernetes Secret values for a command without printing them.
 
 Do not restate a skill's procedure from memory; load it and follow it.
 

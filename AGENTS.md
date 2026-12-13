@@ -371,6 +371,17 @@ carries the detailed procedure; `service-testing` covers validation.
 - `scripts/` holds recovery utilities that expect a live cluster and a valid kubeconfig.
 - Never commit secrets. Secret material is stored in Vault and mounted into the runner.
 
+## Secrets and agent access
+
+Kubernetes Secret values are reachable only through `scripts/k8s-secret.py`; the `k8s-secrets` skill
+carries the procedure. `list` returns names and key names, `run` injects mapped keys into one command
+and suppresses its output by default (`--output=none`). `kubectl get secret`, `kubectl describe
+secret`, `kubectl exec`, `kubectl cp` and `helm get values` are denied, and `**/*.tfstate` /
+`**/*.tfvars` are unreadable, so plaintext state cannot enter the context by accident. Never copy a
+value into a file, a commit, a PR body, an issue, a comment or the chat. Prefer the identity a
+component already holds over a shared admin credential; Vault stays on the Terraform and External
+Secrets path. Design: `design/adr/0013-agent-secret-access.md`.
+
 ## Verification / definition of done
 
 Run the narrowest check that covers the change:
@@ -382,6 +393,7 @@ Run the narrowest check that covers the change:
 | Terraform module | `tofu init -backend=false && tofu validate && tofu fmt -check` (inside runner) |
 | Flux/Kubernetes overlay | `kubectl kustomize kubernetes/platform/<svc>/app/overlays/<env>` |
 | `.mise.toml` or `ansible-runner/Dockerfile` | `make check-runner-versions` |
+| `scripts/k8s-secret.py` | `make check-secret-harness` |
 | `docs/` | `cd docs && bundle exec jekyll build` |
 | Runbooks | Catalog link resolves to the new anchor |
 
@@ -410,4 +422,4 @@ the rationale is in [`design/adr/0012-opencode-sre-agent.md`](design/adr/0012-op
   spikes, Ansible stages, Terraform validation, and runbook-driven operations. Read-only by default;
   mutations require approval; destructive commands are denied.
 - Skills: `cluster-triage`, `flux-change`, `change-preflight`, `tech-spike`, `new-service`,
-  `service-testing`, `cluster-healthcheck`, `docs-authoring`.
+  `service-testing`, `cluster-healthcheck`, `docs-authoring`, `k8s-secrets`.

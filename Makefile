@@ -16,6 +16,8 @@ ANSIBLE_LOCAL_COLLECTIONS_DIR := $(HOME)/.ansible/collections
 	ansible-local-lint \
 	ansible-local-syntax-check-external-services \
 	uv-lock-check \
+	check-runner-versions \
+	check-secret-harness \
 	lint \
 	lint-ci \
 	syntax-check-external-services \
@@ -82,6 +84,10 @@ uv-lock-check: ## Ensure uv.lock is in sync with pyproject.toml
 
 check-runner-versions: ## Ensure .mise.toml and the runner image match, and the image tags exist
 	python3 scripts/check-runner-versions.py
+
+check-secret-harness: ## Validate the Secret-access helper (compile + selftest)
+	python3 -m py_compile scripts/k8s-secret.py
+	@XDG_STATE_HOME=$$(mktemp -d) python3 scripts/k8s-secret.py selftest
 
 lint: ## Run yamllint in the runner container
 	$(RUNNER) yamllint .
