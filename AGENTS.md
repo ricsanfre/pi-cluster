@@ -290,6 +290,15 @@ When validating changes from a feature branch in the live cluster:
    flux reconcile kustomization flux-system -n flux-system --with-source
    ```
 
+   > **The in-cluster patch is not durable.** `flux-operator` re-derives
+   > `GitRepository.spec.ref` from the `FluxInstance` CR, so any patch is reverted to the ref in step 2
+   > on the operator's next reconcile (observed 2026-12-12: the cluster silently went back to `master`
+   > mid-validation). Step 2 is the lever that actually holds; the patch only makes the switch happen
+   > immediately instead of at the next interval. Verify with:
+   > `kubectl -n flux-system get fluxinstance -o jsonpath='{.items[0].spec.sync.ref}'` and
+   > `kubectl -n flux-system get gitrepository flux-system -o jsonpath='{.spec.ref}'` — both must show
+   > the branch.
+
 5. After merge, revert `instance.sync.ref` to `refs/heads/master`, push, and patch the in-cluster
    GitRepository back:
 
@@ -297,6 +306,9 @@ When validating changes from a feature branch in the live cluster:
    kubectl -n flux-system patch gitrepository "${GR_NAME}" --type merge -p '{"spec":{"ref":{"branch":"master","name":null}}}'
    flux reconcile source git "${GR_NAME}" -n flux-system
    ```
+
+   Same caveat as step 4: the push of the reverted `instance.sync.ref` is what makes it stick.
+   Reconciliation of the `flux-operator-instance` Kustomization applies it immediately.
 
 ## Discovery spikes
 
@@ -359,6 +371,17 @@ carries the detailed procedure; `service-testing` covers validation.
 - `scripts/` holds recovery utilities that expect a live cluster and a valid kubeconfig.
 - Never commit secrets. Secret material is stored in Vault and mounted into the runner.
 
+## Secrets and agent access
+
+Kubernetes Secret values are reachable only through `scripts/k8s-secret.py`; the `k8s-secrets` skill
+carries the procedure. `list` returns names and key names, `run` injects mapped keys into one command
+and suppresses its output by default (`--output=none`). `kubectl get secret`, `kubectl describe
+secret`, `kubectl exec`, `kubectl cp` and `helm get values` are denied, and `**/*.tfstate` /
+`**/*.tfvars` are unreadable, so plaintext state cannot enter the context by accident. Never copy a
+value into a file, a commit, a PR body, an issue, a comment or the chat. Prefer the identity a
+component already holds over a shared admin credential; Vault stays on the Terraform and External
+Secrets path. Design: `design/adr/0013-agent-secret-access.md`.
+
 ## Verification / definition of done
 
 Run the narrowest check that covers the change:
@@ -370,6 +393,7 @@ Run the narrowest check that covers the change:
 | Terraform module | `tofu init -backend=false && tofu validate && tofu fmt -check` (inside runner) |
 | Flux/Kubernetes overlay | `kubectl kustomize kubernetes/platform/<svc>/app/overlays/<env>` |
 | `.mise.toml` or `ansible-runner/Dockerfile` | `make check-runner-versions` |
+| `scripts/k8s-secret.py` | `make check-secret-harness` |
 | `docs/` | `cd docs && bundle exec jekyll build` |
 | Runbooks | Catalog link resolves to the new anchor |
 
@@ -398,4 +422,4 @@ the rationale is in [`design/adr/0012-opencode-sre-agent.md`](design/adr/0012-op
   spikes, Ansible stages, Terraform validation, and runbook-driven operations. Read-only by default;
   mutations require approval; destructive commands are denied.
 - Skills: `cluster-triage`, `flux-change`, `change-preflight`, `tech-spike`, `new-service`,
-  `service-testing`, `cluster-healthcheck`, `docs-authoring`.
+  `service-testing`, `cluster-healthcheck`, `docs-authoring`, `k8s-secrets`.

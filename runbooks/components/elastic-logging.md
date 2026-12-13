@@ -104,6 +104,98 @@ Notes:
 - Do not run `elasticsearch-shard remove-corrupted-data` unless partial recovery is worth stopping
   Elasticsearch; it is a last resort when no snapshot exists.
 
+### Corrupt translog on a write index (`TranslogCorruptedException`)
+
+Symptom: after an **unclean shutdown or power loss**, Elasticsearch starts and one or more *current
+write indices* (the ILM rollover target, for Fluentd `fluentd-<dataset>-default-00000N`) never become
+active. `_cluster/health` is `red` with `unassigned_primary_shards > 0`, and the ES log carries:
+
+```
+failed shard on node [...]: failed to recover from translog
+Caused by: org.elasticsearch.index.translog.TranslogCorruptedException:
+  translog from source [.../indices/<uuid>/0/translog/translog-306.tlog] is corrupted, translog truncated
+  ... or: operation size must be at least 4 but was: 0
+```
+
+This is a **translog** failure, not a segment failure: the committed Lucene files are usually intact,
+and `allocate_empty_primary` discards them. Compare the two sizes before deciding how much you care:
+
+```bash
+PW=...   # elastic superuser; see the credentials note in the section above
+kubectl -n elastic exec efk-es-default-0 -c elasticsearch -- curl -s -u "elastic:$PW" \
+  'localhost:9200/_cat/indices/<index>?v&h=index,health,status,docs.count,store.size'
+kubectl -n elastic exec efk-es-default-0 -c elasticsearch -- bash -c \
+  'du -sh /usr/share/elasticsearch/data/indices/<uuid>/0/{translog,index}'
+```
+
+1. Confirm no valid copy exists and that a snapshot covers the older history.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST "$ES/_cluster/allocation/explain" \
+  -d '{"index":"<index>","shard":0,"primary":true}'     # expect no_valid_shard_copy
+curl -s -u "elastic:$PW" "$ES/_snapshot/<repo>/<snapshot>?filter_path=snapshots.indices" \
+  | tr ',' '\n' | grep '<index>'
+```
+
+2. **Preserve history**: restore the last good snapshot under a `restored-` prefix. Restore with
+   `include_aliases:false` or the rollover alias (`fluentd-<dataset>`) would gain a second write index.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST \
+  "$ES/_snapshot/<repo>/<snapshot>/_restore?wait_for_completion=false" -d '{
+    "indices": "<index>",
+    "ignore_unavailable": true,
+    "include_global_state": false,
+    "include_aliases": false,
+    "rename_pattern": "(.+)",
+    "rename_replacement": "restored-$1",
+    "index_settings": {"index.number_of_replicas": 0}
+  }'
+# wait, then verify docs counts against the snapshot's end_time
+curl -s -u "elastic:$PW" "$ES/_cat/indices/restored-*?v&h=index,health,docs.count"
+```
+
+3. **Recover the live index**: re-initialise the shard empty. `node` is mandatory, and the loss is
+   accepted explicitly.
+
+```bash
+curl -s -u "elastic:$PW" -H 'Content-Type: application/json' -X POST "$ES/_cluster/reroute" -d '{
+  "commands": [
+    {"allocate_empty_primary": {"index": "<index>", "shard": 0,
+                                "node": "efk-es-default-0", "accept_data_loss": true}}
+  ]}'
+```
+
+Repeat steps 2–3 for each red write index (batch the `allocate_empty_primary` commands in one
+`_cluster/reroute`). Fluentd keeps retrying with bounded buffers, so it **replays its backlog** into
+the fresh index once the primary is active — expect the doc count to recover further than the
+snapshot alone.
+
+4. Verify: `unassigned_primary_shards` is 0, the alias still has `is_write_index=true`, and Fluentd
+   stops logging `read timeout reached` / `buffer overflow action=:drop_oldest_chunk`. Then let Flux
+   re-converge: `flux reconcile kustomization elastic-stack-app -n flux-system` (the ES health check
+   failing keeps every dependent Kustomization blocked).
+
+**Two dead ends** (observed 2026-12-13, ES 9.6.0) — do not burn time on them:
+
+- **Moving the `translog` directory aside does not work.** Recovery aborts with
+  `java.nio.file.NoSuchFileException: .../translog/translog.ckp`; a *valid* checkpoint is mandatory,
+  and ES only writes one itself when it opens a shard it considers clean.
+- **`elasticsearch-shard remove-corrupted-data` refuses to run while Elasticsearch is up**:
+  `failed to lock node's directory, is Elasticsearch still running? … Lock held by another program:
+  /usr/share/elasticsearch/data/node.lock`. Using it means a real stop (scale the `Elasticsearch` CR
+  nodeSet to 0, run the tool from a helper pod on the data PVC, scale back). It is only worth it when
+  the committed segments must be preserved — and note the ES 9 image ships `elasticsearch-shard`, not
+  the old `elasticsearch-translog`.
+
+Notes:
+
+- Replica shards that cannot be allocated on a single-node cluster (system indices with `replica=1`)
+  leave the cluster **yellow**. That is the healthy steady state here; check
+  `unassigned_primary_shards = 0` instead of insisting on green.
+- After such a recovery, Fluentd's ILM templates and policy are re-asserted on its next flush
+  (`Template '…' overwritten`, `Installing ILM policy`) — that is normal, not a rollback.
+
 ### Corrupted ext4 on the Longhorn data volume (`fsck`)
 
 Symptom: the ES pod is stuck in `Init` and the kubelet reports:
@@ -212,6 +304,67 @@ Rollback / caveats:
 - Deleting the PVC (fresh volume) is the last resort and loses all ES data; prefer the fsck and the
   shard cleanup.
 
+### Volume stuck after a pod recreate (`applyFSGroup … bad message`)
+
+Symptom: the ES pod stays in `Init` and the kubelet reports, repeatedly:
+
+```
+MountVolume.SetUp failed for volume "pvc-…":
+applyFSGroup failed … readdirent …/mount/indices/<uuid>/0/index: bad message
+```
+
+The Longhorn volume is `attached`/`healthy`, all replicas `running`, and the engine logs show no block
+errors. This is **not** the ext4 corruption above: `bad message` (EBADMSG) on a directory read comes
+from a mount left behind by the pod that owned the volume, and the kubelet's fsGroup walk trips over
+it. A fresh detach/attach clears it — running `fsck` for this signature wastes a node-level
+intervention and does not address the cause.
+
+Procedure:
+
+1. Stop both controllers so nothing recreates the pod while the volume is detached. Suspend Flux for
+   the elastic app first, otherwise the reconcile fights the scale-down.
+
+```bash
+flux suspend kustomization elastic-stack-app -n flux-system
+kubectl -n elastic scale sts elastic-operator --replicas=0
+kubectl -n elastic scale sts efk-es-default --replicas=0
+```
+
+2. Wait until Longhorn reports the volume `detached` (10–30 s):
+
+```bash
+kubectl -n longhorn-system get volumes.longhorn.io <volume> -o jsonpath='{.status.state}{"\n"}'
+```
+
+3. Scale the operator back **first**, then the StatefulSet. The ECK operator issues the transport
+   certificates the init container waits for; scaling only the StatefulSet leaves the pod stuck on
+   `waiting for the transport certificates (/mnt/elastic-internal/transport-certificates/…tls.key)`.
+
+```bash
+kubectl -n elastic scale sts elastic-operator --replicas=1
+kubectl -n elastic scale sts efk-es-default --replicas=1
+```
+
+4. Confirm the mount and the cluster:
+
+```bash
+kubectl -n elastic describe pod efk-es-default-0 | grep -c FailedMount   # expect 0
+kubectl -n elastic get elasticsearch efk -o jsonpath='{.status.phase} {.status.health}{"\n"}'
+```
+
+5. Resume Flux and reconcile. The CR remains the source of truth for `count` and the resources, so
+   the StatefulSet scale is not drift:
+
+```bash
+flux resume kustomization elastic-stack-app -n flux-system
+flux reconcile kustomization elastic-stack-app --with-source
+```
+
+Observed 2026-12-12: a pod recreate from a memory change hit this signature; detach/attach fixed it in
+about 2 minutes with no filesystem errors and no data loss. `count: 0` on the Elasticsearch CR is
+**not** an option — ECK rejects it with `Elasticsearch needs to have at least one master node` — which
+is why the scale-down is done on the StatefulSet with the operator paused.
+
 ### Restore from a snapshot
 
 Snapshots live in the RustFS bucket `k3s-elastic-snapshots`, registered in Elasticsearch as the
@@ -222,6 +375,7 @@ synced from Vault `secret/s3/elastic` through the `es-s3-snapshot-settings` Secr
 Read the admin password from the ECK secret without echoing it:
 
 ```bash
+# operator terminal only; agent sessions must use scripts/k8s-secret.py (ADR 0013)
 ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
 ES=https://elasticsearch.homelab.ricsanfre.com
 
@@ -288,4 +442,116 @@ Rollback / caveats:
   attempting a restore.
 - A restored index keeps the settings of the snapshot; a mapping or analysis change made after the
   snapshot is not present in the copy.
+
+## ELASTIC-005 Elastic Stack Upgrade and Rollback
+
+<a id="runbook-elastic-005"></a>
+Runbook ID: `ELASTIC-005`
+Owner: Observability Platform
+Severity: `Maintenance` (planned), `SEV-2` if the rollback path is needed
+
+Objective: move the Elastic stack to a new major/minor with the log pipeline intact, and be able to
+get back to a working previous version.
+
+Preconditions:
+
+- A current, verified snapshot (`ELASTIC-001`, "Restore from a snapshot") — this is the **only**
+  rollback path, there is no in-place downgrade.
+- The aggregator image variant matching the **target** ES major exists and is published for both
+  `linux/amd64` and `linux/arm64` (`ghcr.io/ricsanfre/fluentd-aggregator`), e.g.
+  `v1.20.1-debian-1.1-es9` for ES 9.
+- Memory headroom: ES needs ≥2 GiB and Kibana ≥1.5 GiB for 9.x (measured: 1420 MiB / 1000–1200 MiB).
+- The OTel collector is healthy first — otherwise the second ingest path cannot be verified.
+- Change window outside the SLM run (02:30 UTC).
+
+### Version pairing rules
+
+| Aggregator image | Elasticsearch server | Outcome |
+| --- | --- | --- |
+| ES 9 variant (`gem 9.x` + plugin `6.0.0`) | 9.x | supported |
+| ES 8 image (`gem 8.18` + plugin `5.4.4`) | 9.x | works, but unsupported: the plugin has no ES 9 awareness (no compatibility headers, no version handling) |
+| ES 8 image | 8.x | supported |
+| ES 9 variant | 8.x | **hard failure**: `400 media_type_header_exception … Accept version must be either version 8 or 7, but found 9`, then `retry_forever` |
+
+Consequences: the ES 8 image may stay in place while Elasticsearch restarts (the buffer covers the
+window), but the image must be flipped **after** ES is healthy. Never deploy the new image first.
+
+Procedure:
+
+1. Record the baseline and take an on-demand snapshot.
+
+```bash
+ES=https://efk-es-http.elastic.svc:9200
+# operator terminal only; agent sessions must use scripts/k8s-secret.py (ADR 0013)
+ES_PW=$(kubectl -n elastic get secret efk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 --decode)
+curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?filter_path=status,unassigned_primary_shards"
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/fluentd-*?v&h=index,docs.count&s=index"
+curl -sk -u "elastic:$ES_PW" "$ES/_data_stream/logs-generic.otel-default?filter_path=data_streams.name,data_streams.indices"
+curl -sk -u "elastic:$ES_PW" -X POST "$ES/_snapshot/k3s-elastic-snapshots/pre-upgrade-$(date +%Y%m%d%H%M)"
+```
+
+2. Bump the CRs first (ES and Kibana must stay on the same version). Do not touch the image yet.
+
+```bash
+kubectl -n elastic get elasticsearch efk -o jsonpath='{.spec.version} {.status.health}{"\n"}'
+# commit spec.version in kubernetes/platform/elastic-stack/app/base/{elasticsearch,kibana}.yaml, push,
+# then:
+flux reconcile kustomization flux-system -n flux-system --with-source
+flux reconcile kustomization elastic-stack-app --with-source
+```
+
+Expect: ES pod restarts once, `Ready` in ~2 min, health **RED → YELLOW → GREEN** within ~30 s while
+indices recover; Kibana red for ~30 s during its saved-object migration, then green. Measured total on
+a single node: **≈2.5 min**.
+
+3. Verify data before touching the image.
+
+```bash
+curl -sk -u "elastic:$ES_PW" "$ES/_cat/indices/fluentd-*?v&h=index,docs.count"
+curl -sk -u "elastic:$ES_PW" "$ES/_data_stream/logs-generic.otel-default?filter_path=data_streams.name,data_streams.indices"
+curl -sk -u "elastic:$ES_PW" "$ES/_cluster/health?filter_path=status,unassigned_primary_shards"
+```
+
+4. Flip the aggregator image to the variant matching the new major, then confirm ingestion.
+
+```bash
+kubectl -n fluent get deploy fluentd -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+kubectl -n fluent logs deploy/fluentd --tail=200 | grep -E "media_type_header_exception|Accept version|is created for the index"
+kubectl -n otel logs deploy/otel-collector --tail=200 | grep "Connected to Elasticsearch"
+```
+
+The collector's startup line must read the new version (`"version":"9.6.0"`). The aggregator must show
+no media-type errors and keep creating aliases/ILM policies.
+
+5. Post-checks: `ELASTIC-001` health, ILM (`_ilm/explain`), templates, the exporter scrape, and a
+   marker through **both** paths (Fluent Bit → Fluentd, and OTLP → collector).
+
+Rollback / caveats:
+
+- **There is no in-place downgrade.** Once 9.x has written, 8.x cannot read the indices. The rollback
+  is: scale the aggregator to 0, delete the Elasticsearch CR **and** its PVC, redeploy the previous
+  version, restore the pre-upgrade snapshot (`ELASTIC-001`), repin the ES 8 image, unpark the
+  aggregator. Deleting the CR alone is not enough: ECK retains the volume
+  (`DeleteOnScaledownOnly`), and the new pod would mount 9.x data and fail to start.
+- ECK refuses a **version downgrade on an existing CR** (`spec.version: Forbidden: Version downgrades
+  are not supported`) — the CRs must be deleted and recreated, they cannot be edited back.
+- Expect **duplicate log lines** across the window: both buffers are at-least-once and replay the last
+  chunks (observed: baseline markers doubled). Do not treat that as data loss or corruption.
+- An `elastic` **superuser cannot delete restricted (system) Kibana indices** (`403 … is unauthorized
+  for user [elastic] … on restricted indices`). Recovery goes through Kibana's own migrations, not by
+  deleting `.kibana*`.
+- A Kibana pod that survives an Elasticsearch **data wipe** will report `green` while its saved-object
+  alias is missing; the data-view API then fails with `Saved object index alias [.kibana_8.x.y] not
+  found`. Restart Kibana after any restore/wipe and confirm the alias before trusting its health.
+- ECK's readiness probe for Elasticsearch checks `:8080`, served with the internal
+  `elastic-internal-probe` file-realm user. Disabling `xpack.security` removes that endpoint and the
+  pod never becomes Ready — do not disable security to "simplify" an upgrade.
+- Any step that recreates the Elasticsearch pod can leave a mount whose fsGroup walk fails with
+  `bad message`. If the pod hangs in `Init`, follow `ELASTIC-001` → "Volume stuck after a pod
+  recreate" (detach/attach) before considering an `fsck`.
+- The snapshot carries data and index metadata, not ILM state or system indices (`.security`,
+  `.kibana`); users/roles and Kibana objects are provisioned from Terraform.
+
+Related runbooks: `ELASTIC-001` (health/restore), `ELASTIC-003` (ingestion failure), `OBS-006`
+(Prometheus capacity, for the memory change).
 

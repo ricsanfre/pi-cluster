@@ -531,7 +531,7 @@ Unlike MinIO, which exposes `/minio/v2/metrics/*` endpoints for direct Prometheu
 3. Configure Prometheus to scrape the OTel Collector's Prometheus exporter
 
 The OTLP pipeline for this cluster is specified in
-[ADR 0015](https://github.com/ricsanfre/pi-cluster/blob/master/design/adr/0015-rustfs-observability.md).
+[#2131](https://github.com/ricsanfre/pi-cluster/issues/2131).
 It is **not enabled yet** — `RUSTFS_OBS_ENDPOINT` is unset, so RustFS-native metrics are not collected
 today; host CPU/load and `/var/log/rustfs/rustfs.log` are the only signals.
 {{site.data.alerts.end}}

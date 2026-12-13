@@ -1,16 +1,16 @@
 FROM alpine/kubectl:1.37.3 AS kubectl
 
-FROM alpine/helm:4.3.2 AS helm
+FROM alpine/helm:4.3.3 AS helm
 
 FROM alpine:3.25 AS tofu
-COPY --from=ghcr.io/opentofu/opentofu:1.13.9 /usr/local/bin/tofu /usr/local/bin/tofu
+COPY --from=ghcr.io/opentofu/opentofu:1.13.11 /usr/local/bin/tofu /usr/local/bin/tofu
 
 # kubectl, helm and opentofu are also pinned in .mise.toml, which is the source
 # of truth. Bump both files together: `make check-runner-versions` (run by CI)
 # fails when they disagree, and also when the referenced tag is not published
 # in the registry (see issue #2041).
 
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
 
 
 FROM python:3.15-slim

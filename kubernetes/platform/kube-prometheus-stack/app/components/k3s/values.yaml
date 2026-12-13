@@ -10,13 +10,23 @@ defaultRules:
 kubelet:
   enabled: true
   serviceMonitor:
-    # Because the embedded control-plane metrics arrive through the kubelet
-    # endpoint, the apiserver/etcd histogram families below land in Prometheus
-    # as job="kubelet". Drop the high-cardinality ones that no rule or
-    # dashboard reads (~130k of the ~439k head series); keep
-    # apiserver_request_duration_seconds_* (operational health) and
-    # apiserver_request_sli_duration_seconds_* (k3s mixin rules/dashboard).
+    # k3s serves the embedded control-plane metrics through the kubelet
+    # endpoint (job="kubelet"), so `kubeApiServer` is disabled below and its
+    # ServiceMonitor metricRelabelings never run. Replicate the first default
+    # here (drop "excessively noisy" apiserver histogram buckets by `le`) or
+    # the same series are stored untrimmed. Rule copied verbatim from
+    # kube-prometheus-stack 94.5.0/96.x values.yaml
+    # (kubeApiServer.serviceMonitor).
     metricRelabelings:
+      - action: drop
+        sourceLabels: [__name__, le]
+        regex: (etcd_request|apiserver_request_slo|apiserver_request_sli|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
+      # k3s-specific: drop the high-cardinality control-plane families that no
+      # rule or dashboard reads (~130k of the ~439k head series); keep
+      # apiserver_request_duration_seconds_* (operational health) and
+      # apiserver_request_sli_duration_seconds_* (k3s mixin rules/dashboard).
+      # The upstream rule only trims the watch-events histogram buckets; drop
+      # the whole family here because nothing reads it.
       - action: drop
         sourceLabels: [__name__]
         regex: apiserver_(watch_events_dispatch_duration_seconds|storage_list_duration_seconds|watch_list_duration_seconds|request_body_size_bytes|watch_cache_read_wait_seconds|watch_cache_initialization_duration_seconds|response_sizes|watch_events_sizes).*

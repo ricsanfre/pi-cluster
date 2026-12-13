@@ -4,10 +4,10 @@
 # ansible-runner image. Keep the two in step — `make check-runner-versions`
 # (run by CI) fails when they disagree.
 kubectl = "1.37.3"
-flux2 = "2.10.1"
+flux2 = "2.10.2"
 velero = "1.18.4"
 istioctl = "1.32.1"
-helm = "4.3.2"
+helm = "4.3.3"
 opentofu = "1.13.11"
 
 # Herramienta via GitHub Releases

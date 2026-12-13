@@ -285,6 +285,10 @@ $PROM/api/v1/query?query=topk(15,count%20by%20(__name__)(%7B__name__%3D~%22.%2B%
    endpoint serves the embedded control-plane metrics** (`apiserver_*` histograms, etcd client
    latency). Drop unused families in the `k3s` component
    (`platform/kube-prometheus-stack/app/components/k3s/values.yaml`), never by editing the cluster.
+   Because `kubeApiServer` is disabled, its default `metricRelabelings` (the noisy apiserver bucket
+   drop) do not run either: replicate them in the `kubelet` ServiceMonitor of the same component.
+   That trims the `le` buckets of `apiserver_request_{,sli,slo_}duration_seconds_bucket` (measured
+   ~37 k series) without dropping the families.
 
 4. Keep `retentionSize` below the PVC: it counts TSDB blocks only, and the WAL adds ~1.4 GB. With a
    10 GiB PVC use `8GB`; raise it to `14GB` only when the PVC is expanded.

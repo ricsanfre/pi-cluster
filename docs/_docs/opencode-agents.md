@@ -2,7 +2,7 @@
 title: OpenCode AI Agents
 permalink: /docs/opencode-agents/
 description: Project-scoped OpenCode agent and skills for operating, extending and documenting the Pi cluster.
-last_modified_at: "01-11-2026"
+last_modified_at: "13-12-2026"
 ---
 
 This repository ships a project-scoped [OpenCode](https://opencode.ai) agent and a set of skills that
@@ -76,6 +76,7 @@ healthcheck"*) to refresh the operational status; use `@cluster-triage` when som
 | [`service-testing`](https://github.com/ricsanfre/pi-cluster/tree/master/.opencode/skills/service-testing) | Proving a service works | Dev deploy, smoke/integration checks, promotion checklist |
 | [`cluster-healthcheck`](https://github.com/ricsanfre/pi-cluster/tree/master/.opencode/skills/cluster-healthcheck) | Running a periodic healthcheck | Layer/e2e sweep, reconciled open issues, updated status file |
 | [`docs-authoring`](https://github.com/ricsanfre/pi-cluster/tree/master/.opencode/skills/docs-authoring) | Writing docs, runbooks or release notes | Page/runbook with navigation and build verification |
+| [`k8s-secrets`](https://github.com/ricsanfre/pi-cluster/tree/master/.opencode/skills/k8s-secrets) | A command needs a Secret value | Discovery plus injection with output suppressed by default |
 
 Skills are loaded on demand, so only the relevant procedure enters the context. The skill files are
 the source of truth for each procedure; this page does not duplicate them.
@@ -92,15 +93,40 @@ The agent inherits the global OpenCode permission baseline and refines it:
   `shutdown-*`, `tofu/terraform apply|destroy`, `kubectl delete|drain`, `rm -rf`, `reboot`.
 
 Permission rules are an ordered list where the **last matching rule wins**. Broad allows come first,
-exceptions and denials last. This is why the agent cannot bypass a denial by rewording a command.
+exceptions and denials last. Rules are pattern-based, so treat them as a guardrail against accidental
+invocation, not as a sandbox: the same command can always be spelled differently. Secrets are the
+case that matters, and their protection does not depend on the pattern rules — see [Secrets](#secrets).
 
 ## Guardrails
 
 - No production mutation without an explicit request.
 - No secret in a tracked file; secrets come from Vault through External Secrets.
+- Secret values are used through `scripts/k8s-secret.py` and never printed; see [Secrets](#secrets).
 - No unpinned chart, image, or tag.
 - Proofs of concept run in the dev cluster only and are torn down afterwards.
 - Documentation is part of done: a behaviour change updates the page or runbook in the same change.
+
+### Secrets
+
+Secret values must not reach the model provider. The agent therefore reaches Kubernetes Secret values
+only through `scripts/k8s-secret.py`:
+
+- `contexts`, and `list <context> <namespace> [secret]` — allowed clusters, Secret names and types,
+  and key names. Data is never requested in this mode.
+- `run <context> <namespace> <secret> <KEY>=<ENV> -- <command>` — injects the mapped keys into one
+  child process. The value never appears in the command line, and the child gets a minimal
+  environment rather than the caller's.
+
+Output is discarded by default (`--output=none`), which covers commands whose result is the side
+effect. `--output=redacted` forwards a redacted, fail-closed stream for commands whose output is
+needed; it refuses values shorter than eight characters and drops the output entirely if verification
+finds a surviving value.
+
+`kubectl get secret`, `kubectl describe secret`, `kubectl exec`, `kubectl cp` and `helm get values`
+are denied, and `**/*.tfstate` / `**/*.tfvars` are unreadable, so plaintext state cannot enter the
+context by accident. The permission denials are a backstop: the control is that the helper never
+emits a value. Design and threat model:
+[ADR 0013](https://github.com/ricsanfre/pi-cluster/blob/master/design/adr/0013-agent-secret-access.md).
 
 ## Extending the agent
 

@@ -6,7 +6,7 @@ metadata:
   #   "helm.sh/hook": post-install,post-upgrade
 spec:
   # renovate: datasource=github-releases depName=elastic/elasticsearch
-  version: 8.19.26
+  version: 9.6.0
   nodeSets:
     - name: default
       count: 1
@@ -24,11 +24,18 @@ spec:
             storageClassName: ${STORAGE_CLASS:=longhorn}
       podTemplate:
         spec:
-          # Limiting Resources consumption
+          # Elasticsearch 9 needs ~1.4Gi RSS at steady state on this cluster; the
+          # 8.x 1Gi limit was already at 998Mi and OOMs as soon as Lucene merges
+          # under write load. Requests equal limits so ECK's resources-aware
+          # management sizes the heap (1Gi) from the limit.
+          # The CPU request is what ResourcesAwareManagement needs to compute
+          # capacity (`no CPU request or limit set` disables it); no CPU limit on
+          # purpose - Elasticsearch must not be CFS-throttled during merges.
           containers:
           - name: elasticsearch
             resources:
               requests:
-                memory: "1Gi"
+                cpu: "500m"
+                memory: "2Gi"
               limits:
-                memory: "1Gi"              
+                memory: "2Gi"

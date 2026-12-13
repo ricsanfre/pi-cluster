@@ -9,3 +9,10 @@ components:
   - ../../components/route
   - ../../components/istio
   - ../../components/snapshots
+
+patches:
+  - target:
+      group: kibana.k8s.elastic.co
+      kind: Kibana
+      name: efk
+    path: kibana-patch.yaml

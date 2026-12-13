@@ -484,7 +484,7 @@ Password to be provided need to be extracted from the database secret.
 
 Backups go through the **Barman Cloud plugin** (`barman-cloud.cloudnative-pg.io`). The in-tree
 `spec.backup.barmanObjectStore` is deprecated and removed in CloudNativePG 1.32, so the destination
-and credentials live in an `ObjectStore` resource instead of the `Cluster` (ADR 0013).
+and credentials live in an `ObjectStore` resource instead of the `Cluster`.
 
 S3, storage server, like Minio need to be configured.
 

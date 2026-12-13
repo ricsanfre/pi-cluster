@@ -259,7 +259,7 @@ spec:
 ```
 
 The `ObjectStore/postgres-keycloak` in `databases` holds the destination and credentials (since the
-ADR 0013 migration on 2026-12-08), so the recovery cluster no longer inlines `barmanObjectStore` or the
+Barman Cloud plugin migration on 2026-12-08), so the recovery cluster no longer inlines `barmanObjectStore` or the
 S3 secret. Omitting `recoveryTarget` restores to the latest point; add one for point-in-time recovery.
 
 3. Apply the manifest and wait for the recovery cluster to become ready.
