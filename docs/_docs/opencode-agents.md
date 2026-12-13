@@ -88,9 +88,10 @@ The agent inherits the global OpenCode permission baseline and refines it:
 - **Read-only triage is allowed** — `kubectl get/describe/logs/events`, `flux get`, `helm list/diff`,
   `git status/diff/log`, `kubectl kustomize`, `tofu validate/fmt/plan`, `jekyll build`.
 - **Mutations ask for approval** — edits, `kubectl apply`, `flux reconcile`, `helm upgrade`,
-  `git commit/push`, dev-cluster changes.
+  `git commit/push`, PR merges that the user explicitly requested, dev-cluster changes.
 - **Destructive actions are denied** — `make clean`, `k3s-reset`, `external-services-reset`,
-  `shutdown-*`, `tofu/terraform apply|destroy`, `kubectl delete|drain`, `rm -rf`, `reboot`.
+  `shutdown-*`, `tofu/terraform apply|destroy`, `kubectl delete|drain`, force-push or direct pushes
+  to `master`, `rm -rf`, `reboot`.
 
 Permission rules are an ordered list where the **last matching rule wins**. Broad allows come first,
 exceptions and denials last. Rules are pattern-based, so treat them as a guardrail against accidental
@@ -100,6 +101,9 @@ case that matters, and their protection does not depend on the pattern rules —
 ## Guardrails
 
 - No production mutation without an explicit request.
+- No PR is merged unless the user explicitly asks to merge that PR; opening a PR hands it back for
+  review, and the agent restates the PR number and title before merging. The Git policy is normative
+  in `AGENTS.md` → *Git and pull-request workflow*.
 - No secret in a tracked file; secrets come from Vault through External Secrets.
 - Secret values are used through `scripts/k8s-secret.py` and never printed; see [Secrets](#secrets).
 - No unpinned chart, image, or tag.
