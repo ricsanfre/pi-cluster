@@ -1,6 +1,6 @@
 # Schema Registry 8.x + Kafbat UI Migration Plan
 
-Status: **Approved**
+Status: **Implemented** (2026-12-13)
 Date: 2026-12-13
 Supersedes: the repository-root draft `schema-registry-8-kafbat-ui-migration.md` (untracked, not to be committed)
 Scope: `kubernetes/platform/kafka/{schema-registry,kafdrop,kafbat-ui}`, `terraform/{keycloak,vault}`,
@@ -588,3 +588,50 @@ controller, and the Vault secret re-added + `make configure-vault`).
 - Keycloak: assigning `kafka-viewer` to a real group (currently unassigned by design).
 - ADR for the UI choice, if the decision needs a permanent record (take the next free number; 0014 is
   referenced by the Tempo deferral in `cluster-status.md`).
+
+## 15. Outcome (2026-12-13)
+
+The migration shipped in eight PRs. The plan's core sequence held; the extra PRs are fixes for issues
+found while validating each step.
+
+| PR | Change |
+| --- | --- |
+| #2144 | Vault prerequisite: `kafbat-ui/oauth2`, `kafka/kafbat-ui` (plus this design note) |
+| #2145 | Schema Registry 7.9.11 → 8.4.1, `leader.eligibility`, Jetty 12 JAAS class, `kafbat` REST user |
+| #2146 | Readiness probe: bash `/dev/tcp` (CP 8.x images have no `curl`) |
+| #2148 | Kafka gateway `PeerAuthentication` PERMISSIVE on 9094 (Istio ambient STRICT blocked external clients) |
+| #2149 | Kafbat UI: chart 1.6.6, Keycloak client/roles, ExternalSecrets, HTTPRoute, docs |
+| #2150 | Kafbat config: cluster via `KAFKA_CLUSTERS_0_*`, `fullnameOverride: kafbat-ui` |
+| #2151 | Kafbat OIDC scopes as a list |
+| #2152 | Decommission Kafdrop (manifests, Flux, Keycloak, Vault, SR user, docs) |
+
+Deviations from the plan:
+
+- **D3 chose client roles** (`kafka-admin`, `kafka-viewer` on `kafbat-ui`) instead of realm roles, so the
+  Terraform change is one flat-claim mapper in `clients.tf` rather than a realm-role resource type.
+- **Phase 2 was merge-then-reconcile**, not branch validation, at the user's direction: no application
+  consumes Schema Registry, only the test clients.
+- **The external-listener fix (#2148) was not planned.** The Avro test could not reach Kafka because the
+  `kafka` namespace's namespace-wide `STRICT` `PeerAuthentication` rejected the plaintext TLS
+  passthrough at the gateway proxy. The listener config was already correct.
+
+Operational lessons worth keeping:
+
+- CP 8.x images are UBI9 minimal: no `curl`/`wget`. A bash `/dev/tcp` probe keeps the authenticated
+  readiness check.
+- Spring Boot **replaces** a list defined in several sources. Mixing `KAFKA_CLUSTERS_0_*` secret
+  variables with a YAML `kafka.clusters` entry drops the YAML fields; define the cluster in one place.
+- The chart's fullname includes the chart name (`<release>-kafka-ui`); `fullnameOverride` keeps the
+  Service name stable for the route.
+- Spring Security requires `scope` as a list, not a space-separated string.
+- A Schema Registry password-file change needs a pod restart: the projected Secret updates but the JAAS
+  realm caches the file, and `kubectl rollout restart` is reverted by Flux. Delete the pod instead.
+- In an Istio ambient namespace with a namespace-wide `STRICT` policy, any non-mesh plaintext ingress to
+  a pod (here the TCP passthrough gateway) needs a workload-scoped `PERMISSIVE` exception.
+
+Verification evidence: Schema Registry 8.4.1 with a successful Avro producer/consumer round-trip
+(`Alice/42/blue`, `Bob/7/green`, `Carol/9/red`) and the same records decoded in Kafbat; `kafdrop` REST
+user returns `401`; `kafdrop.${CLUSTER_DOMAIN}` no longer resolves; Vault holds 55 secrets with no
+`kafdrop` paths.
+
+Remaining follow-ups are in [section 14](#14-out-of-scope--follow-ups).
