@@ -143,9 +143,12 @@ terraform/
 └── keycloak/resources/
     ├── realm/realm.json
     ├── clients/kafdrop.json
+    ├── clients/kafbat-ui.json
     ├── groups/admin.json
     ├── scopes/roles-id-token.json
-    └── client_roles/grafana.json
+    └── client_roles/
+        ├── grafana.json
+        └── kafbat-ui.json
 ```
 
 Adding a new user, client, or role is a matter of adding a JSON file and pushing to Git — Tofu Controller picks up the change within 30 minutes and auto-applies.

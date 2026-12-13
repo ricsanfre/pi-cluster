@@ -1,0 +1,12 @@
+{
+  "roles": [
+    {
+      "name": "kafka-admin",
+      "description": "Kafka, consumer group and Schema Registry administration through Kafbat UI"
+    },
+    {
+      "name": "kafka-viewer",
+      "description": "Read-only topic, consumer and schema access through Kafbat UI"
+    }
+  ]
+}

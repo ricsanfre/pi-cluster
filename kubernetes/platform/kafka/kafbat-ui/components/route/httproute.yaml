@@ -1,0 +1,20 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kafbat-ui
+spec:
+  hostnames:
+    - kafka.${CLUSTER_DOMAIN}
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: public-gateway
+      namespace: envoy-gateway-system
+  rules:
+    - backendRefs:
+        - name: kafbat-ui
+          port: 80
+      matches:
+        - path:
+            type: PathPrefix
+            value: /

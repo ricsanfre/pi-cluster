@@ -1,0 +1,47 @@
+{
+  "name": "Kafbat UI",
+  "description": "Kafbat UI - Kafka Web UI",
+  "vault_secret_ref": "kafbat-ui/oauth2",
+  "client_id_key": "client-id",
+  "client_secret_key": "client-secret",
+  "enabled": true,
+  "access_type": "CONFIDENTIAL",
+  "root_url": "https://kafka.${CLUSTER_DOMAIN}",
+  "admin_url": "https://kafka.${CLUSTER_DOMAIN}",
+  "base_url": "",
+  "redirect_uris": [
+    "https://kafka.${CLUSTER_DOMAIN}/*"
+  ],
+  "web_origins": [
+    "https://kafka.${CLUSTER_DOMAIN}"
+  ],
+  "standard_flow_enabled": true,
+  "direct_access_grants_enabled": false,
+  "implicit_flow_enabled": false,
+  "service_accounts_enabled": false,
+  "full_scope_allowed": true,
+  "default_scopes": [
+    "web-origins",
+    "acr",
+    "profile",
+    "roles",
+    "email"
+  ],
+  "optional_scopes": [
+    "address",
+    "phone",
+    "offline_access",
+    "microprofile-jwt"
+  ],
+  "client_role_mappers": {
+    "flat-roles": {
+      "name": "flat client roles",
+      "claim_name": "roles",
+      "client_id_for_role_mappings": "kafbat-ui",
+      "multivalued": true,
+      "add_to_id_token": true,
+      "add_to_access_token": true,
+      "add_to_userinfo": true
+    }
+  }
+}

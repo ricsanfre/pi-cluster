@@ -70,6 +70,7 @@ paths=(
   "kubernetes/platform/descheduler/app/overlays/dev"
   "kubernetes/platform/flux-operator/tofu-controller/overlays/dev"
   "kubernetes/platform/kafka/kafdrop/overlays/dev"
+  "kubernetes/platform/kafka/kafbat-ui/overlays/dev"
   "kubernetes/platform/kafka/schema-registry/overlays/dev"
   "kubernetes/platform/keycloak/config/overlays/dev"
   "kubernetes/platform/kube-prometheus-stack/externalnodes-monitoring/overlays/dev"

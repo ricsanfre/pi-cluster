@@ -1,0 +1,59 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: kafbat-ui
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  authentication:
+    type: scram-sha-512
+    password:
+      valueFrom:
+        secretKeyRef:
+          name: kafbat-ui-kafka
+          key: password
+  authorization:
+    type: simple
+    acls:
+      # Admin-capable UI user. Per-user restrictions are enforced by Kafbat RBAC
+      # (Keycloak roles kafka-admin / kafka-viewer); this credential is shared
+      # by every UI user.
+      - resource:
+          type: cluster
+        operations:
+          - Describe
+          - DescribeConfigs
+          - Alter
+          - AlterConfigs
+        host: "*"
+      - resource:
+          type: topic
+          name: "*"
+          patternType: literal
+        operations:
+          - Read
+          - Write
+          - Create
+          - Delete
+          - Describe
+          - DescribeConfigs
+          - Alter
+          - AlterConfigs
+        host: "*"
+      - resource:
+          type: group
+          name: "*"
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+          - Delete
+        host: "*"
+      - resource:
+          type: transactionalId
+          name: "*"
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+        host: "*"

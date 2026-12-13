@@ -2823,9 +2823,115 @@ This dedicated-hostname approach avoids path rewrite issues and keeps TLS termin
 
   
 
+## Kafka UI (Kafbat)
+
+[Kafbat UI](https://github.com/kafbat/kafka-ui) replaces Kafdrop (unmaintained upstream) as the Kafka web UI.
+It is deployed with the upstream Helm chart and authenticates users with Keycloak OIDC at the application
+level, so the UI can enforce per-user RBAC with Keycloak roles.
+
+### Kafbat UI manifests
+
+```shell
+└── kafbat-ui
+    ├── base
+    │   ├── helm.yaml            # HelmRepository kafbat + HelmRelease kafka-ui 1.6.6
+    │   ├── values.yaml          # chart values (image, resources, cluster, auth disabled)
+    │   ├── kustomization.yaml
+    │   └── kustomizeconfig.yaml
+    ├── components
+    │   ├── kafka-access         # ExternalSecret (SCRAM + JAAS) and KafkaUser
+    │   ├── oidc                 # ExternalSecret (Keycloak client secret)
+    │   ├── schema-registry      # ExternalSecret (Schema Registry basic auth)
+    │   └── route                # HTTPRoute
+    └── overlays
+        ├── dev                  # base only: no auth, no SASL, no route
+        └── prod                 # components + OIDC/RBAC values
+```
+
+- The chart is pinned (`kafka-ui` 1.6.6, app `v1.5.1`) and the image is multi-arch (`amd64`/`arm64`).
+- `base/values.yaml` is environment-neutral: the cluster entry points at `cluster-kafka-bootstrap:9092`
+  and `schema-registry:8081`, and authentication is disabled.
+- `overlays/prod/values.yaml` adds OIDC, RBAC and the SASL properties, and maps the secrets through
+  `envs.secretMappings`. Helm replaces lists, so the cluster entry is repeated there.
+
+### Keycloak client and roles
+
+The client and its roles are defined in `terraform/keycloak/resources/`:
+
+- `clients/kafbat-ui.json`: confidential client, redirect `https://kafka.${CLUSTER_DOMAIN}/*`, standard
+  flow only. It declares a `client_role_mappers.flat-roles` mapper that publishes the client roles as a
+  flat `roles` claim (`client_id_for_role_mappings: kafbat-ui`), which is what Kafbat reads.
+- `client_roles/kafbat-ui.json`: `kafka-admin` and `kafka-viewer`.
+- `groups/admin.json`: the `admin` group receives `kafbat-ui/kafka-admin`.
+
+| Role | Kafbat permissions |
+| --- | --- |
+| `kafka-admin` | `all` on application/cluster config, topics, consumers, schemas and ACLs |
+| `kafka-viewer` | `view` on cluster config, topics, consumers and schemas, plus `messages_read` |
+{: .table .border-dark }
+
+Assign `kafka-viewer` by adding the client role to a group or user in Keycloak; the role ships unassigned.
+
+### Secrets
+
+| Vault path | Keys | Consumer |
+| --- | --- | --- |
+| `kafbat-ui/oauth2` | `client-id`, `client-secret` | Keycloak client + `ExternalSecret kafbat-ui-oidc` |
+| `kafka/kafbat-ui` | `username`, `password` | `ExternalSecret kafbat-ui-kafka` → `KafkaUser kafbat-ui` + JAAS |
+| `schema-registry/basic-auth` | `password` (username fixed to `kafbat`) | `ExternalSecret kafbat-ui-schema-registry` |
+
+The `kafbat` user is part of the Schema Registry password file (`rest-api-security` component). The Kafka
+`KafkaUser` has admin-capable ACLs: per-user restrictions are enforced by Kafbat RBAC, and the Kafka
+credential is shared by every UI user.
+
+### OIDC, RBAC and external access
+
+```yaml
+yamlApplicationConfig:
+  auth:
+    type: OAUTH2
+    oauth2:
+      client:
+        keycloak:
+          clientId: kafbat-ui
+          scope: openid profile email
+          issuer-uri: https://iam.${CLUSTER_DOMAIN}/realms/picluster
+          user-name-attribute: preferred_username
+          provider: keycloak
+          custom-params:
+            type: oauth
+            roles-field: roles
+  rbac:
+    roles:
+      - name: kafka-admin
+        clusters: [pi-cluster]
+        subjects:
+          - provider: oauth
+            type: role
+            value: kafka-admin
+```
+
+- Authentication happens in Kafbat, not at the gateway, so there is **no** `SecurityPolicy` on the route.
+- `HTTPRoute kafbat-ui` exposes `https://kafka.${CLUSTER_DOMAIN}` and forwards to the `kafbat-ui` service
+  on port 80. The wildcard certificate covers the hostname and ExternalDNS publishes the record.
+- Kafbat parses the flat `roles` claim, so the Keycloak mapper must remain in place.
+
+### Verification
+
+```shell
+kubectl -n kafka get helmrelease kafbat-ui
+kubectl -n kafka get pods -l app.kubernetes.io/name=kafka-ui
+kubectl -n kafka logs deploy/kafbat-ui --tail=50
+```
+
+Open `https://kafka.${CLUSTER_DOMAIN}`, authenticate through Keycloak, and confirm that topics, consumer
+groups and Schema Registry subjects are visible. A user without `kafka-admin` or `kafka-viewer` gets no
+permissions.
+
 ## References
 
 - [Strimzi documentation](https://strimzi.io/docs/operators/latest/overview)
 - [Strimzi-Kafka-Operator GitHub repository](https://github.com/strimzi/strimzi-kafka-operator/)
 - [Kafdrop-Kafka Web UI](https://github.com/obsidiandynamics/kafdrop)
+- [Kafbat UI](https://github.com/kafbat/kafka-ui)
 - [Confluent Schema Registry doc](https://docs.confluent.io/platform/current/schema-registry/index.html)

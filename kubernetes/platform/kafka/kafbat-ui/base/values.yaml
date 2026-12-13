@@ -1,0 +1,53 @@
+# Kafbat UI base values (environment-neutral).
+# Security and OIDC are added by the prod overlay.
+replicaCount: 1
+
+image:
+  registry: ghcr.io
+  repository: kafbat/kafka-ui
+  tag: "v1.5.1"
+  pullPolicy: IfNotPresent
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 768Mi
+
+podSecurityContext:
+  fsGroup: 2000
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  # The chart default; kafka-ui writes outside /tmp (chart issue #78).
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 2000
+  seccompProfile:
+    type: RuntimeDefault
+
+service:
+  type: ClusterIP
+  port: 80
+
+env:
+  - name: DYNAMIC_CONFIG_ENABLED
+    value: "false"
+
+yamlApplicationConfig:
+  auth:
+    type: disabled
+  kafka:
+    clusters:
+      - name: pi-cluster
+        bootstrapServers: cluster-kafka-bootstrap:9092
+        schemaRegistry: http://schema-registry:8081
+  management:
+    health:
+      ldap:
+        enabled: false

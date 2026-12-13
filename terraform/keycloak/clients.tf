@@ -82,3 +82,33 @@ resource "keycloak_openid_client_optional_scopes" "client_optional_scopes" {
   client_id       = keycloak_openid_client.clients[each.key].id
   optional_scopes = each.value.optional_scopes
 }
+
+# Flat client-role claim mappers (for applications whose RBAC reads a flat
+# `roles` claim instead of the nested `resource_access.<client>.roles`).
+locals {
+  client_role_mappers = {
+    for item in flatten([
+      for client_key, client_data in local.clients : [
+        for mapper_key, mapper in try(client_data.client_role_mappers, {}) : {
+          key        = "${client_key}/${mapper_key}"
+          client_key = client_key
+          mapper     = mapper
+        }
+      ]
+    ]) : item.key => item
+  }
+}
+
+resource "keycloak_openid_user_client_role_protocol_mapper" "client_role_mappers" {
+  for_each = local.client_role_mappers
+
+  realm_id                    = keycloak_realm.realm.id
+  client_id                   = keycloak_openid_client.clients[each.value.client_key].id
+  name                        = each.value.mapper.name
+  claim_name                  = each.value.mapper.claim_name
+  client_id_for_role_mappings = try(each.value.mapper.client_id_for_role_mappings, null)
+  multivalued                 = try(each.value.mapper.multivalued, true)
+  add_to_id_token             = try(each.value.mapper.add_to_id_token, true)
+  add_to_access_token         = try(each.value.mapper.add_to_access_token, true)
+  add_to_userinfo             = try(each.value.mapper.add_to_userinfo, true)
+}
