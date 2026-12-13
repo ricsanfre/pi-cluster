@@ -2844,6 +2844,7 @@ mappings. Replace `${CLUSTER_DOMAIN}` with the cluster domain:
 
 ```yaml
 replicaCount: 1
+fullnameOverride: kafbat-ui
 
 image:
   registry: ghcr.io
@@ -2877,6 +2878,16 @@ service:
 env:
   - name: DYNAMIC_CONFIG_ENABLED
     value: "false"
+  - name: KAFKA_CLUSTERS_0_NAME
+    value: pi-cluster
+  - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
+    value: cluster-kafka-bootstrap:9092
+  - name: KAFKA_CLUSTERS_0_SCHEMAREGISTRY
+    value: http://schema-registry:8081
+  - name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL
+    value: SASL_PLAINTEXT
+  - name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM
+    value: SCRAM-SHA-512
 
 yamlApplicationConfig:
   auth:
@@ -2937,14 +2948,6 @@ yamlApplicationConfig:
           - resource: schema
             value: ".*"
             actions: ["view"]
-  kafka:
-    clusters:
-      - name: pi-cluster
-        bootstrapServers: cluster-kafka-bootstrap:9092
-        schemaRegistry: http://schema-registry:8081
-        properties:
-          security.protocol: SASL_PLAINTEXT
-          sasl.mechanism: SCRAM-SHA-512
 
 envs:
   secretMappings:
@@ -2961,6 +2964,12 @@ envs:
       name: kafbat-ui-oidc
       keyName: client-secret
 ```
+
+`fullnameOverride` keeps the generated Service name stable (`kafbat-ui`), which is what the `HTTPRoute`
+references. The Kafka cluster is configured with `KAFKA_CLUSTERS_0_*` environment variables rather than a
+YAML `kafka.clusters` entry because Spring Boot replaces (does not merge) a list defined in several
+sources: the secret-mapping variables used for the JAAS and Schema Registry credentials would otherwise
+override the YAML entry and leave `name`/`bootstrapServers` empty.
 
 ### Kafbat UI Application Configuration Details
 

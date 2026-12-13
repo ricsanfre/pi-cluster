@@ -1,6 +1,8 @@
 # Kafbat UI prod overlay values.
-# Helm merges maps but replaces lists, so the cluster entry is repeated with
-# the SASL properties. Secrets are injected through envs.secretMappings.
+# The Kafka cluster is configured with environment variables: Spring Boot
+# replaces (does not merge) a list that is defined in several sources, so the
+# KAFKA_CLUSTERS_0_* variables used for the secrets would override a YAML
+# kafka.clusters entry. Secrets are injected through envs.secretMappings.
 yamlApplicationConfig:
   auth:
     type: OAUTH2
@@ -60,14 +62,19 @@ yamlApplicationConfig:
           - resource: schema
             value: ".*"
             actions: ["view"]
-  kafka:
-    clusters:
-      - name: pi-cluster
-        bootstrapServers: cluster-kafka-bootstrap:9092
-        schemaRegistry: http://schema-registry:8081
-        properties:
-          security.protocol: SASL_PLAINTEXT
-          sasl.mechanism: SCRAM-SHA-512
+env:
+  - name: DYNAMIC_CONFIG_ENABLED
+    value: "false"
+  - name: KAFKA_CLUSTERS_0_NAME
+    value: pi-cluster
+  - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
+    value: cluster-kafka-bootstrap:9092
+  - name: KAFKA_CLUSTERS_0_SCHEMAREGISTRY
+    value: http://schema-registry:8081
+  - name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL
+    value: SASL_PLAINTEXT
+  - name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM
+    value: SCRAM-SHA-512
 
 envs:
   secretMappings:
