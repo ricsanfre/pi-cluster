@@ -3,6 +3,14 @@ global:
   # External vault server address for the injector and CSI provider to use.
   # Setting this will disable deployment of a vault server.
   externalVaultAddr: "https://vault.${CLUSTER_DOMAIN}:8200"
+
+# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
+# 0 requests; measured ~10m CPU / 88Mi).
+injector:
+  resources:
+    requests:
+      cpu: 15m
+      memory: 128Mi
     
 # Create Service Account an long-lived token for enabling Kubernetes Auth Method
 server:

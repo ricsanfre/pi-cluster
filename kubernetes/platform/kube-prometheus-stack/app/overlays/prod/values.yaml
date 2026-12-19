@@ -23,6 +23,21 @@ alertmanager:
             requests:
               storage: 1Gi
 
+# Real placement signal for kube-scheduler and the descheduler (both were
+# BestEffort with 0 requests). Measured: operator ~5m/25Mi, kube-state-metrics
+# ~7-10m/90-156Mi.
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 192Mi
+
 prometheus:
   prometheusSpec:
     # Retention data configuration

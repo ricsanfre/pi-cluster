@@ -1,5 +1,12 @@
 # prometheus-elasticsearch-exporter helm values (base)
 
+# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
+# 0 requests; measured ~22m CPU / 12Mi).
+resources:
+  requests:
+    cpu: 25m
+    memory: 32Mi
+
 # Elastic search passord from secret
 extraEnvSecrets:
   ES_USERNAME:

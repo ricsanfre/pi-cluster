@@ -19,5 +19,15 @@ spec:
         type: internal
         tls: true
   entityOperator:
-    topicOperator: {}
-    userOperator: {}
+    # Real placement signal for kube-scheduler and the descheduler (the pods
+    # were BestEffort with 0 requests; measured ~190-205Mi per container).
+    topicOperator:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 256Mi
+    userOperator:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 256Mi

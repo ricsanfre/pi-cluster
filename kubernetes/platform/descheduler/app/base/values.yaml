@@ -58,6 +58,9 @@ deschedulerPolicy:
             # protection the prod overlay comment has always claimed; without
             # it the cert-manager webhook, the Flux controllers and
             # snapshot-controller were evicted on every cycle.
+            # longhorn-system is excluded as well: Longhorn instance-managers
+            # (priority 1e9, ~480m CPU request each) and CSI controllers are
+            # otherwise evictable once lower-priority candidates run out.
             namespaceLabelSelector:
               matchExpressions:
               - key: kubernetes.io/metadata.name
@@ -66,44 +69,46 @@ deschedulerPolicy:
                 - kube-system
                 - cert-manager
                 - flux-system
-            # nodeFit disabled: the descheduler's nodeFit check fails when
-            # control-plane nodes are tainted with NoSchedule, because it
-            # evaluates the pod against ALL nodes (including tainted ones)
-            # rather than requiring fit on just one valid node.
-            # Pods will still be correctly scheduled by kube-scheduler on
-            # the actual untargeted node (node-hp-2) after eviction.
-            nodeFit: false
+                - longhorn-system
+            # Gate eviction on a reachable destination: evict only when the
+            # pod could be scheduled on another worker. In v0.37
+            # PreEvictionFilter lists ReadyNodes filtered by `nodeSelector` and
+            # calls PodFitsAnyOtherNode (requests, taints, affinity), so the
+            # tainted control-plane nodes are not evaluated at all — the
+            # earlier reason for nodeFit: false was wrong. Every worker carries
+            # kubernetes.io/role=worker.
+            nodeSelector: "kubernetes.io/role=worker"
+            nodeFit: true
+            # Never evict a pod younger than 30m. An evicted pod is recreated
+            # with a fresh age, so back-to-back 5m cycles cannot thrash it.
+            minPodAge: 30m
         - name: LowNodeUtilization
           args:
             # A node is underutilized only when *every* dimension is below
             # `thresholds`, and overutilized when *any* dimension is above
-            # `targetThresholds`.
+            # `targetThresholds`. Utilization comes from pod requests (the
+            # scheduler's own view), not live usage: node-hp-1/2 idled at 27-34%
+            # actual CPU while at 92-94% of CPU requests.
             #
-            # The previous 20/20/20 was unreachable: the x86 workers sit at
-            # 42-55% of CPU requests, so the only nodes ever considered
-            # underutilized were the tainted control-plane nodes (~13%). Every
-            # candidate eviction was then skipped with "doesn't tolerate node
-            # taint", so node5 could stay at 99% of requests indefinitely while
-            # the cluster reported nothing to do.
+            # 2026-11-21: CPU target raised 80 -> 90 because both x86 workers
+            # sat permanently above 80% of requests while idling. Do not lower
+            # it back: over-reservation is not pressure.
             #
-            # 60% admits the x86 workers as targets, while a node at 70% of
-            # requests is still not a source.
-            #
-            # 2026-11-21: the CPU target was raised from 80 to 90. Both x86
-            # workers sit above 80% of requests (node-hp-1 81%, node-hp-3
-            # 85-87%) while idling at 38-43% of *actual* CPU, so every 5-minute
-            # cycle evicted 3 pods from each of them — 195 evictions in four
-            # hours, including the CNPG and cert-manager controllers and
-            # tempo-ingester — and the scheduler put them back on the same
-            # nodes. 90 keeps LowNodeUtilization meaningful for genuine request
-            # pressure without chasing over-reservation. Rebalancing the
-            # requests themselves (and retiring this strategy if it cannot
-            # help, since the only under-utilized nodes are the tainted
-            # control-plane ones) is the follow-up.
+            # 2026-12-19: thresholds raised 60/40/40 -> 80/60/50. node5 (59%
+            # CPU requests) is the only schedulable underutilized node; at the
+            # 60% CPU ceiling it could absorb only ~30m before it stopped being
+            # a destination, leaving just the tainted control-plane nodes
+            # classified underutilized, after which PodToleratesTaints skipped
+            # every eviction. 80/60/50 gives node5 ~830m of CPU-request
+            # headroom, plus memory and pod-count room for the pods that move
+            # onto it, enough to bring node-hp-1 (94%) and node-hp-2 (92%)
+            # below the 90% target. The zero-request BestEffort workloads that
+            # used to consume the whole 3-per-node eviction budget now declare
+            # requests, so evicting them actually lowers node usage.
             thresholds:
-              cpu: 60
-              memory: 40
-              pods: 40
+              cpu: 80
+              memory: 60
+              pods: 50
             targetThresholds:
               cpu: 90
               memory: 70

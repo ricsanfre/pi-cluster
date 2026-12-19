@@ -13,3 +13,9 @@ spec:
   kafkaExporter:
     topicRegex: ".*"
     groupRegex: ".*"
+    # Real placement signal for kube-scheduler and the descheduler (was
+    # BestEffort, 0 requests; measured ~3-6m CPU / 7-9Mi).
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi

@@ -2,3 +2,10 @@
 
 crds:
   create: true
+
+# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
+# 0 requests; measured ~21m CPU / 66Mi).
+resources:
+  requests:
+    cpu: 25m
+    memory: 128Mi

@@ -6,6 +6,17 @@ Date: 2026-06-10
 
 Proposed
 
+## Amendments
+
+- **2026-11-21:** `targetThresholds.cpu` raised 80% → 90% (x86 workers sat permanently above 80% of
+  CPU requests while idling at 38-43% actual CPU).
+- **2026-12-19:** `thresholds` raised to cpu/memory/pods 80/60/50 (from 60/40/40); `DefaultEvictor.nodeFit: true`
+  with `nodeSelector: kubernetes.io/role=worker` and `minPodAge: 30m`; `longhorn-system` excluded.
+  The zero-request BestEffort controllers/exporters on worker nodes now declare CPU/memory requests
+  so evicting them moves real load and kube-scheduler can place them on node5. The decision keeps
+  `LowNodeUtilization` active; the earlier failure was a non-converging request-less eviction loop,
+  documented in `design/descheduler-pod-distribution.md`.
+
 ## Context
 
 ### Problem
@@ -66,7 +77,7 @@ Deploy the [descheduler](https://github.com/kubernetes-sigs/descheduler) as a cl
 
 | Strategy | Type | Purpose |
 |----------|------|---------|
-| `LowNodeUtilization` | Balance | Evict pods from nodes above `targetThresholds` (50% CPU/mem) when nodes exist below `thresholds` (20% CPU/mem) |
+| `LowNodeUtilization` | Balance | Evict pods from nodes above `targetThresholds` (cpu/mem 90%/70%) when nodes exist below `thresholds` (cpu/mem/pods 80%/60%/50%); see the 2026-12-19 amendment and `design/descheduler-pod-distribution.md` |
 | `RemoveDuplicates` | Balance | Ensure no two pods from the same ReplicaSet/StatefulSet run on the same node |
 
 **Deployment mode:** `Deployment` (continuous) with a 5-minute descheduling interval and leader election.

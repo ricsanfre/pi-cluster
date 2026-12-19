@@ -150,23 +150,27 @@ deschedulerPolicy:
       pluginConfig:
         - name: DefaultEvictor
           args:
-            nodeFit: false       # See "nodeFit and control-plane taints" below
+            nodeFit: true        # See "nodeFit and control-plane taints" below
+            nodeSelector: "kubernetes.io/role=worker"  # fit-check only against workers
+            minPodAge: 30m       # never re-evict a freshly recreated pod
             evictSystemCriticalPods: false
             evictLocalStoragePods: false
             podProtections:
+              defaultDisabled:
+              - PodsWithLocalStorage
               extraEnabled:
-              - PodsWithPVC     # Don't evict pods with PersistentVolumeClaims
+              - PodsWithPVC      # Don't evict pods with PersistentVolumeClaims
             namespaceLabelSelector:   # Never evict from cluster-critical namespaces
               matchExpressions:
               - key: kubernetes.io/metadata.name
                 operator: NotIn
-                values: [kube-system, cert-manager, flux-system]
+                values: [kube-system, cert-manager, flux-system, longhorn-system]
         - name: LowNodeUtilization
           args:
             thresholds:          # Node is "underutilized" below these values
-              cpu: 60
-              memory: 40
-              pods: 40
+              cpu: 80
+              memory: 60
+              pods: 50
             targetThresholds:     # Node is "overutilized" above these values
               cpu: 90
               memory: 70
@@ -192,9 +196,9 @@ right signal for placement pressure, but it means a node can be "overutilized" w
 
 | Parameter | Value | Meaning |
 |-----------|-------|---------|
-| `thresholds.cpu` | 60% | Node below 60% CPU requests → underutilized (eviction target) |
-| `thresholds.memory` | 40% | Node below 40% memory requests → underutilized |
-| `thresholds.pods` | 40% | Node below 40% pod capacity → underutilized |
+| `thresholds.cpu` | 80% | Node below 80% CPU requests → underutilized (eviction target) |
+| `thresholds.memory` | 60% | Node below 60% memory requests → underutilized |
+| `thresholds.pods` | 50% | Node below 50% pod capacity → underutilized |
 | `targetThresholds.cpu` | 90% | Node above 90% CPU requests → overutilized (eviction source) |
 | `targetThresholds.memory` | 70% | Node above 70% memory requests → overutilized |
 | `targetThresholds.pods` | 60% | Node above 60% pod capacity → overutilized |
@@ -207,8 +211,33 @@ threshold.
 permanently over target (81% and 85-87% of CPU requests) while running at 38-43% actual CPU, so every
 5-minute cycle evicted 3 pods from each of them — 195 evictions in four hours, including the
 cert-manager webhook, the CNPG operator and `tempo-ingester` — and the scheduler placed them back on
-the same nodes. The loop never converged because `nodeFit: false` does not require the pod to fit
-anywhere else.
+the same nodes. Over-reservation is not pressure; do not lower the target back.
+
+**2026-12-19 — the request-less eviction loop.** The descheduler was evicting the same six pods
+every 5 minutes and never moving any load. Four things combined:
+
+1. **Zero-request candidates win the sort.** `LowNodeUtilization` sorts removable pods by priority,
+   then QoS. The worker pods with no resource requests (BestEffort) come first, so the per-node cap
+   (`maxNoOfPodsToEvictPerNode: 3`) was always spent on them. Evicting a 0m pod removes 0m of
+   requests from the node, so the node stayed above target and the cycle repeated.
+2. **No destination check.** `nodeFit: false` let the descheduler evict pods without any worker able
+   to take them, and the recreated 0-request pods went back to the same hp nodes (no resource reason
+   to move).
+3. **The only usable target ran out of headroom.** node5 (59% CPU requests) was the only schedulable
+   underutilized node; at `thresholds.cpu: 60` it absorbed ~30m of requests and stopped being a
+   target. The three tainted control-plane nodes are always classified underutilized (the classifier
+   only skips `spec.unschedulable`, not NoSchedule taints), and once only they remained,
+   `PodToleratesTaints` skipped every eviction. Raising `thresholds` to **80/60/50** (cpu/memory/pods)
+   gives node5 ~830m of CPU-request headroom plus memory and pod-count room for the pods that move
+   onto it, enough to bring hp-1 (94%) and hp-2 (92%) below 90%.
+4. **Missing requests made the workload invisible.** The BestEffort controllers/exporters on the
+   workers were given requests in the same change so evicting them actually lowers node usage and
+   so kube-scheduler prefers node5 on rollout.
+
+`longhorn-system` was added to `namespaceLabelSelector`: Longhorn instance-managers
+(priority 1e9, ~480m CPU request each) and the CSI controllers are otherwise evictable once the
+lower-priority candidates are exhausted. `minPodAge: 30m` prevents back-to-back cycles from
+re-evicting a recreated pod. `nodeFit` is now enabled — see below.
 
 #### RemoveDuplicates
 
@@ -230,16 +259,19 @@ The descheduler will **not** evict:
 
 ### nodeFit and control-plane taints
 
-`nodeFit: false` requires explanation.
+`nodeFit: true` with `DefaultEvictor.nodeSelector: "kubernetes.io/role=worker"`.
 
-The default `nodeFit: true` runs each pod candidate through the scheduler framework's filter plugins against every node before eviction. But the cluster has three control-plane nodes (node2/3/4) tainted with `node-role.kubernetes.io/control-plane:NoSchedule`. No workload pod tolerates this taint.
+An earlier revision ran with `nodeFit: false` because the fit check was believed to evaluate every
+node, including the control-plane nodes (node2/3/4) tainted with
+`node-role.kubernetes.io/control-plane:NoSchedule`. That was wrong: in v0.37 `PreEvictionFilter`
+calls `nodeutil.ReadyNodes(..., args.NodeSelector)` and then `nodeutil.PodFitsAnyOtherNode()`, which
+checks the scheduler predicates (requests, taints, node selector, inter-pod anti-affinity) against
+the filtered node list, skipping the pod's current node. Every worker node carries
+`kubernetes.io/role=worker`, so the selector keeps hp-1/2/3 and node5 and drops the tainted
+control-plane nodes. Eviction now only happens when the pod could actually fit on another worker.
 
-The descheduler evaluates pods against **all** nodes, including the tainted ones. When a pod fails the taint check on even one node, the descheduler skips eviction entirely — even though the pod would fit fine on the untainted underutilized nodes (like node-hp-3).
-
-With `nodeFit: false`, the descheduler evicts pods without pre-checking target node compatibility. This is safe because:
-- kube-scheduler correctly handles taint filtering during rescheduling
-- The underutilized target nodes (e.g., node-hp-3) have no taints
-- All workload images are multi-arch (can run on x86 or ARM64)
+`nodeFit: true` compares **requests**, so it only works once the eviction candidates declare
+requests (see the 2026-12-19 change above).
 
 ## Files
 
@@ -268,7 +300,14 @@ The underutilized nodes include tainted control-plane nodes. Verify with:
 kubectl logs -n kube-system deployment/descheduler | grep "Node has been classified"
 ```
 
-If the only underutilized nodes are control-plane (e.g., node3), and `nodeFit: true`, all evictions will be blocked. Set `nodeFit: false` in the descheduler values or lower thresholds so an untainted node qualifies as underutilized.
+Control-plane nodes are never evicted from (they are in no `namespaceLabelSelector` candidate set and
+are tainted), but they are still classified as underutilized because the classifier only skips
+`spec.unschedulable` nodes, not NoSchedule taints. When the only underutilized nodes left are the
+tainted control-plane ones, `PodToleratesTaints` skips every candidate and nothing is evicted.
+
+Do **not** set `nodeFit: false` to work around this. Check that an untainted worker (node5 or an hp
+node) actually meets every `thresholds` dimension (keeping `thresholds` at cpu/memory/pods 80/60/50
+gives node5 enough headroom), and that the `DefaultEvictor.nodeSelector` selects worker nodes.
 
 ### Descheduler doesn't detect overutilized nodes
 
