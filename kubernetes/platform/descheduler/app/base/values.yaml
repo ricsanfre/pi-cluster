@@ -35,6 +35,15 @@ leaderElection:
 
 deschedulerPolicyAPIVersion: descheduler/v1alpha2
 deschedulerPolicy:
+  # Classify nodes from actual usage reported by metrics-server rather than
+  # from pod requests. Requests-based classification looped: node-hp-1/2 sat at
+  # 92-94% of CPU requests while idling at ~30% actual CPU (the requests are
+  # held by PVC-protected pods and Longhorn instance-managers), so every cycle
+  # evicted the same zero-request BestEffort pods and moved no load.
+  # The chart renders the metrics.k8s.io RBAC rules automatically when this
+  # provider is present; the descheduler samples it every 5s with a 0.9 EWMA.
+  metricsProviders:
+    - source: KubernetesMetrics
   # Bound the churn: without a cap a single cycle can evict every removable pod
   # of an overutilized node at once, which is far more disruptive than the
   # imbalance it fixes. 3 pods per node per 5m cycle converges in minutes.
@@ -58,6 +67,9 @@ deschedulerPolicy:
             # protection the prod overlay comment has always claimed; without
             # it the cert-manager webhook, the Flux controllers and
             # snapshot-controller were evicted on every cycle.
+            # longhorn-system is excluded as well: Longhorn instance-managers
+            # (priority 1e9, ~480m CPU request each) and CSI controllers are
+            # otherwise evictable once lower-priority candidates run out.
             namespaceLabelSelector:
               matchExpressions:
               - key: kubernetes.io/metadata.name
@@ -66,48 +78,50 @@ deschedulerPolicy:
                 - kube-system
                 - cert-manager
                 - flux-system
-            # nodeFit disabled: the descheduler's nodeFit check fails when
-            # control-plane nodes are tainted with NoSchedule, because it
-            # evaluates the pod against ALL nodes (including tainted ones)
-            # rather than requiring fit on just one valid node.
-            # Pods will still be correctly scheduled by kube-scheduler on
-            # the actual untargeted node (node-hp-2) after eviction.
-            nodeFit: false
+                - longhorn-system
+            # Gate eviction on a reachable destination: evict only when the
+            # pod could be scheduled on another worker. In v0.37
+            # PreEvictionFilter lists ReadyNodes filtered by `nodeSelector` and
+            # calls PodFitsAnyOtherNode (requests, taints, affinity), so the
+            # tainted control-plane nodes are not evaluated at all — the
+            # earlier reason for nodeFit: false was wrong. Every worker carries
+            # kubernetes.io/role=worker. nodeFit stays request-based because
+            # that is the signal kube-scheduler uses to place the pod.
+            nodeSelector: "kubernetes.io/role=worker"
+            nodeFit: true
+            # Never evict a pod younger than 30m. An evicted pod is recreated
+            # with a fresh age, so back-to-back 5m cycles cannot thrash it.
+            minPodAge: 30m
         - name: LowNodeUtilization
           args:
-            # A node is underutilized only when *every* dimension is below
-            # `thresholds`, and overutilized when *any* dimension is above
-            # `targetThresholds`.
+            # Classification uses actual node usage from metrics-server (5s
+            # samples, EWMA-smoothed) instead of pod requests.
             #
-            # The previous 20/20/20 was unreachable: the x86 workers sit at
-            # 42-55% of CPU requests, so the only nodes ever considered
-            # underutilized were the tainted control-plane nodes (~13%). Every
-            # candidate eviction was then skipped with "doesn't tolerate node
-            # taint", so node5 could stay at 99% of requests indefinitely while
-            # the cluster reported nothing to do.
+            # Requests-based classification looped on 2026-12-19: node-hp-1
+            # (94%) and node-hp-2 (92%) exceeded targetThresholds.cpu while
+            # their real CPU was ~30%, and the only evictable pods were the
+            # zero-request BestEffort controllers/exporters — sorted first by
+            # priority then QoS — so each 5m cycle evicted them and freed 0m.
             #
-            # 60% admits the x86 workers as targets, while a node at 70% of
-            # requests is still not a source.
-            #
-            # 2026-11-21: the CPU target was raised from 80 to 90. Both x86
-            # workers sit above 80% of requests (node-hp-1 81%, node-hp-3
-            # 85-87%) while idling at 38-43% of *actual* CPU, so every 5-minute
-            # cycle evicted 3 pods from each of them — 195 evictions in four
-            # hours, including the CNPG and cert-manager controllers and
-            # tempo-ingester — and the scheduler put them back on the same
-            # nodes. 90 keeps LowNodeUtilization meaningful for genuine request
-            # pressure without chasing over-reservation. Rebalancing the
-            # requests themselves (and retiring this strategy if it cannot
-            # help, since the only under-utilized nodes are the tainted
-            # control-plane ones) is the follow-up.
+            # Actual usage is 26-41% CPU on every node and 41-64% memory, so
+            # the strategy stays quiet unless a node is genuinely saturated.
+            # Targets are 95% CPU / 85% memory, high enough to ignore transient
+            # spikes (node-hp-3 hit 96% for one 5m sample at 17:00Z while
+            # Prometheus compacted its head). The 2026-11-21 80 -> 90 request
+            # target change is superseded by this switch to actual usage.
+            # Underutilized nodes need *every* dimension below thresholds
+            # (60/70/50): all workers qualify today, so untainted target nodes
+            # (node5, node-hp-1/2/3) exist whenever a node really saturates.
+            metricsUtilization:
+              source: KubernetesMetrics
             thresholds:
               cpu: 60
-              memory: 40
-              pods: 40
-            targetThresholds:
-              cpu: 90
               memory: 70
-              pods: 60
+              pods: 50
+            targetThresholds:
+              cpu: 95
+              memory: 85
+              pods: 70
         - name: RemoveDuplicates
       plugins:
         balance:

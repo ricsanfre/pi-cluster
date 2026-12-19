@@ -6,6 +6,18 @@ Date: 2026-06-10
 
 Proposed
 
+## Amendments
+
+- **2026-11-21:** `targetThresholds.cpu` raised 80% → 90% (x86 workers sat permanently above 80% of
+  CPU requests while idling at 38-43% actual CPU).
+- **2026-12-19:** `LowNodeUtilization` now classifies nodes from **actual usage**
+  (`metricsProviders: [{source: KubernetesMetrics}]` + `metricsUtilization.source: KubernetesMetrics`)
+  with thresholds cpu/memory/pods 60/70/50 under and 95/85/70 over; `DefaultEvictor.nodeFit: true`
+  with `nodeSelector: kubernetes.io/role=worker` and `minPodAge: 30m`; `longhorn-system` excluded.
+  Requests-based classification had produced a non-converging eviction loop (hp-1/hp-2 sat at 92-94%
+  of CPU requests while idling at ~30% actual CPU), documented in
+  `design/descheduler-pod-distribution.md`. No workload manifests were changed.
+
 ## Context
 
 ### Problem
@@ -66,7 +78,7 @@ Deploy the [descheduler](https://github.com/kubernetes-sigs/descheduler) as a cl
 
 | Strategy | Type | Purpose |
 |----------|------|---------|
-| `LowNodeUtilization` | Balance | Evict pods from nodes above `targetThresholds` (50% CPU/mem) when nodes exist below `thresholds` (20% CPU/mem) |
+| `LowNodeUtilization` | Balance | Evict pods from nodes whose actual CPU/memory/pod usage exceeds `targetThresholds` (95%/85%/70%) when nodes exist below `thresholds` (60%/70%/50%); see the 2026-12-19 amendment and `design/descheduler-pod-distribution.md` |
 | `RemoveDuplicates` | Balance | Ensure no two pods from the same ReplicaSet/StatefulSet run on the same node |
 
 **Deployment mode:** `Deployment` (continuous) with a 5-minute descheduling interval and leader election.
