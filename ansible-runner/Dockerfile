@@ -10,7 +10,7 @@ COPY --from=ghcr.io/opentofu/opentofu:1.13.11 /usr/local/bin/tofu /usr/local/bin
 # fails when they disagree, and also when the referenced tag is not published
 # in the registry (see issue #2041).
 
-FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 
 FROM python:3.15-slim
