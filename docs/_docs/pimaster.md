@@ -2,7 +2,7 @@
 title: Ansible Control Node
 permalink: /docs/pimaster/
 description: How to configure an Ansible Control node for our Raspberry Pi Kubernetes Cluster using the dual Ansible execution environment, using a Python virtual environment with UV package manager deployed in localhost or within a Docker container.
-last_modified_at: "06-03-2026"
+last_modified_at: "19-12-2026"
 ---
 
 My laptop running Ubuntu desktop will be used as Ansible Control Node.
@@ -401,16 +401,10 @@ Where:
 
 The runner image is defined in `ansible-runner/Dockerfile` and uses:
 
--  `python:3.12-slim` as base image
--   UV (`ghcr.io/astral-sh/uv`) for Python environment and dependency management
--   Same Ansible and Galaxy dependencies as the local environment defined in `ansible/pyproject.toml`, `ansible/uv.lock`, and `ansible/requirements.yml`
-    - `ansible/pyproject.toml` + `ansible/uv.lock` for reproducible Python dependencies
-    - `ansible/requirements.yml` for Galaxy roles and collections
--   Multi-stage binary sources for infrastructure tooling
-  - `ghcr.io/opentofu/opentofu:1.11.5` for `tofu` (copied through an Alpine intermediary stage)
-  - `alpine/kubectl:1.35.1` for `kubectl`
-  - `alpine/helm:3.18.5` for `helm`
-
+- `python:3.15-slim` as base image
+- `ghcr.io/astral-sh/uv` for Python environment and dependency management
+- Same Ansible and Galaxy dependencies as the local environment defined in `ansible/pyproject.toml`, `ansible/uv.lock`, and `ansible/requirements.yml`
+- `jdxcode/mise` (pinned multi-stage image) to install the CLI tools pinned in `.mise.toml`. The `.mise.toml` file is copied into `/home/runner/.config/mise/config.toml` and `mise install` provisions the same versions used on the host: `kubectl`, `flux2`, `velero`, `istioctl`, `helm`, `opentofu`, `cilium-cli`, and `longhorn/cli`. The mise shims directory is added to `PATH`.
 
 Build prerequisites checklist:
 
@@ -418,6 +412,7 @@ Build prerequisites checklist:
 - Build context is the repository root (`pi-cluster/`) so all required files are available.
 - Required files exist:
   - `ansible-runner/Dockerfile`
+  - `.mise.toml`
   - `ansible/pyproject.toml`
   - `ansible/uv.lock`
   - `ansible/requirements.yml`
@@ -426,10 +421,10 @@ Graphical build flow:
 
 <pre class="mermaid">
 flowchart TD
-    A["1) Prepare build sources<br/>base image + helper stages"]
+    A["1) Prepare build sources<br/>base image + mise/uv helper stages"]
     B["2) Install OS dependencies<br/>apt packages + cleanup"]
-    C["3) Copy build inputs<br/>Docker and Ansible files"]
-    D["4) Install infrastructure tooling<br/>OpenTofu + kubectl + helm"]
+    C["3) Copy build inputs<br/>Docker, Ansible and .mise.toml files"]
+    D["4) Install CLI tooling<br/>mise install from .mise.toml"]
     E["5) Prepare runner user environment<br/>user, PATH, directories"]
     F["6) Install Python + Galaxy dependencies<br/>uv sync + ansible-galaxy"]
     G["7) Finalize runtime tooling<br/>helm plugins"]
@@ -441,23 +436,25 @@ flowchart TD
 Steps/tasks performed when building the Docker image:
 
 1. Prepare build sources:
-  - Pull helper binaries from multi-stage images (`uv`, `kubectl`, `helm`).
-  - Start from `python:3.12-slim` as the runtime base.
+  - Start from `python:3.15-slim` as the runtime base.
+  - Use multi-stage sources for `uv` and the `mise` binary (pinned image tag).
 
 2. Install OS-level runtime dependencies:
-  - Install system packages required by Ansible workflows (`sudo`, `git`, `curl`, `gnupg`, etc.).
+  - Install system packages required by Ansible workflows (`sudo`, `git`, `curl`, `gnupg`, `unzip`, etc.).
   - Clean apt caches to keep the image smaller.
 
 3. Copy build inputs into the image:
   - Copy Python dependency files (`pyproject.toml`, `uv.lock`) and Galaxy dependency file (`requirements.yml`).
+  - Copy `.mise.toml` as the runner user's mise configuration.
 
-4. Install infrastructure tooling:
-  - Copy `tofu` from `ghcr.io/opentofu/opentofu:1.11.5` via an Alpine intermediary stage.
-  - Copy `kubectl` and `helm` binaries from dedicated Alpine images.
+4. Install infrastructure tooling with mise:
+  - Copy the `mise` binary from the pinned `jdxcode/mise` image.
+  - Run `mise install && mise reshim` as the `runner` user; this installs every tool in `.mise.toml`.
+  - Put `/home/runner/.local/share/mise/shims` on `PATH`.
 
 5. Create and prepare the `runner` user environment:
   - Create non-root `runner` user and home directory.
-  - Configure PATH to include the UV virtual environment.
+  - Configure PATH to include the mise shims and the UV virtual environment.
   - Create required directories for Ansible, cache/config, and runtime mounts.
 
 6. Install Python and Galaxy dependencies:
@@ -465,7 +462,7 @@ Steps/tasks performed when building the Docker image:
   - Install Galaxy roles and collections from `requirements.yml` (with retries).
 
 7. Finalize runtime tooling:
-  - Install Helm plugins (`helm-git`, `helm-diff`).
+  - Install the Helm `diff` plugin.
 
 8. Set runtime defaults:
   - Set working directory to `/ansible` so commands run in the Ansible project context.
@@ -473,82 +470,79 @@ Steps/tasks performed when building the Docker image:
 Current Dockerfile reference:
 
 ```dockerfile
-FROM alpine/kubectl:1.35.1 AS kubectl
+# All CLI tools come from the repository `.mise.toml` (single source of truth
+# shared with the host) and are installed with mise. mise itself is pinned here;
+# refresh this tag when upgrading the runner image.
+FROM jdxcode/mise:2026.7.7 AS mise
 
-FROM alpine/helm:3.18.5 AS helm
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM alpine:3.21 AS tofu
-COPY --from=ghcr.io/opentofu/opentofu:1.11.5 /usr/local/bin/tofu /usr/local/bin/tofu
 
-FROM ghcr.io/astral-sh/uv:0.10.4 AS uv
-
-FROM python:3.12-slim
+FROM python:3.15-slim
 ARG ANSIBLE_GALAXY_CLI_COLLECTION_OPTS=--ignore-certs
 ARG ANSIBLE_GALAXY_CLI_ROLE_OPTS=--ignore-certs
-
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/home/runner/.venv
-
 RUN apt-get update -qq && \
-  apt-get install sudo git apt-utils pwgen gnupg curl -y && \
-  apt-get clean && \
-  rm -rf /usr/share/doc/* /usr/share/man/* /var/lib/apt/lists/* /tmp/* /var/tmp/*
+    apt-get install sudo git apt-utils pwgen gnupg curl unzip -y && \
+    apt-get clean && \
+    rm -rf /usr/share/doc/* /usr/share/man/* /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
 
 WORKDIR /build
 COPY ansible/pyproject.toml /build/pyproject.toml
 COPY ansible/uv.lock /build/uv.lock
 COPY ansible/requirements.yml /build/requirements.yml
 
-# Install OpenTofu from dedicated image
-COPY --from=tofu /usr/local/bin/tofu /usr/local/bin/tofu
-
-# Install kubectl and Helm from dedicated images
-COPY --from=kubectl /usr/local/bin/kubectl /usr/local/bin/kubectl
-COPY --from=helm /usr/bin/helm /usr/local/bin/helm
-
+ENV PATH="/home/runner/.local/share/mise/shims:${PATH}"
 ENV USER=runner
 ENV FOLDER=/home/runner
 RUN /usr/sbin/groupadd $USER && \
-  /usr/sbin/useradd $USER -m -d $FOLDER -g $USER -s /bin/bash && \
-  echo $USER 'ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers && \
-  echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.bashrc && \
-  echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.profile && \
-  mkdir -p /home/runner/.ansible/roles /home/runner/.ansible/collections /home/runner/.local /home/runner/.cache /home/runner/.config /home/runner/.ssh && \
-  chmod 700 /home/runner/.ssh && \
-  chown -R $USER:$USER /home/runner
+    /usr/sbin/useradd $USER -m -d $FOLDER -g $USER -s /bin/bash && \
+    echo $USER 'ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers && \
+    echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.bashrc && \
+    echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.profile && \
+    echo 'case ":$PATH:" in *:/home/runner/.local/share/mise/shims:*) ;; *) export PATH="/home/runner/.local/share/mise/shims:$PATH" ;; esac' >> /home/runner/.bashrc && \
+    echo 'case ":$PATH:" in *:/home/runner/.local/share/mise/shims:*) ;; *) export PATH="/home/runner/.local/share/mise/shims:$PATH" ;; esac' >> /home/runner/.profile && \
+    mkdir -p /home/runner/.ansible/roles /home/runner/.ansible/collections /home/runner/.local /home/runner/.cache /home/runner/.config/mise /home/runner/.ssh && \
+    chmod 700 /home/runner/.ssh && \
+    chown -R $USER:$USER /home/runner
 
 RUN for dir in \
-    /runner \
-    /ansible \
-    /var/lib/letsencrypt \
-    /etc/letsencrypt \
-    /var/log/letsencrypt ; \
-  do mkdir -p $dir ; chown $USER:$USER $dir; chmod 775 $dir ; done
+      /runner \
+      /ansible \
+      /var/lib/letsencrypt \
+      /etc/letsencrypt \
+      /var/log/letsencrypt ; \
+    do mkdir -p $dir ; chown $USER:$USER $dir; chmod 775 $dir ; done
 
 USER $USER
+
+# Install the CLI tools pinned in .mise.toml with mise (same mechanism as the host)
+COPY --chown=runner:runner .mise.toml /home/runner/.config/mise/config.toml
+RUN mise install && mise reshim
 
 # Install python dependencies
 RUN uv sync --frozen --no-dev
 
 # Install ansible roles/collections dependencies
 RUN set -eux; \
-    for attempt in 1 2 3; do \
-      uv run ansible-galaxy role install $ANSIBLE_GALAXY_CLI_ROLE_OPTS -r requirements.yml --roles-path "/home/runner/.ansible/roles" --timeout 600 && break; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-      sleep 10; \
-    done
+        for attempt in 1 2 3; do \
+            uv run ansible-galaxy role install $ANSIBLE_GALAXY_CLI_ROLE_OPTS --force -r requirements.yml --roles-path "/home/runner/.ansible/roles" --timeout 600 && break; \
+            if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+            sleep 10; \
+        done
 RUN set -eux; \
-    for attempt in 1 2 3; do \
-      uv run ansible-galaxy collection install $ANSIBLE_GALAXY_CLI_COLLECTION_OPTS -r requirements.yml --collections-path "/home/runner/.ansible/collections" && break; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-      sleep 10; \
-    done
+        for attempt in 1 2 3; do \
+            uv run ansible-galaxy collection install $ANSIBLE_GALAXY_CLI_COLLECTION_OPTS -r requirements.yml --collections-path "/home/runner/.ansible/collections" && break; \
+            if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+            sleep 10; \
+        done
 
 # Install helm required plugins
-RUN helm plugin install https://github.com/aslafy-z/helm-git
-RUN helm plugin install https://github.com/databus23/helm-diff
+RUN helm plugin install --verify=false https://github.com/databus23/helm-diff
 
 WORKDIR /ansible
 ```

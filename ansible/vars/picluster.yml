@@ -231,18 +231,6 @@ vault_custom_configuration: |
 # Utils/CLI versions    #
 #########################
 
-# renovate: datasource=github-releases depName=fluxcd/flux2
-fluxcd_version: v2.10.2
-
-# renovate: datasource=github-releases depName=vmware-tanzu/velero
-velero_version: v1.18.2
-
-# renovate: datasource=github-releases depName=longhorn/longhorn
-longhorn_version: v1.13.1
-
-# renovate: datasource=github-releases depName=istio/istio
-istio_version: 1.32.1
-
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: v4.3.3
 

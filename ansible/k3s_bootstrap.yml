@@ -53,6 +53,3 @@
     - name: Flux bootstrap
       ansible.builtin.include_tasks:
         file: tasks/fluxcd_bootstrap.yml
-
-    - name: Install cli utils.
-      ansible.builtin.include_tasks: tasks/install_cli_utils.yml

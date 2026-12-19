@@ -1,14 +1,7 @@
-FROM alpine/kubectl:1.37.3 AS kubectl
-
-FROM alpine/helm:4.3.3 AS helm
-
-FROM alpine:3.25 AS tofu
-COPY --from=ghcr.io/opentofu/opentofu:1.13.12 /usr/local/bin/tofu /usr/local/bin/tofu
-
-# kubectl, helm and opentofu are also pinned in .mise.toml, which is the source
-# of truth. Bump both files together: `make check-runner-versions` (run by CI)
-# fails when they disagree, and also when the referenced tag is not published
-# in the registry (see issue #2041).
+# All CLI tools come from the repository `.mise.toml` (single source of truth
+# shared with the host) and are installed with mise. mise itself is pinned here;
+# refresh this tag when upgrading the runner image.
+FROM jdxcode/mise:2026.7.7 AS mise
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
@@ -19,24 +12,19 @@ ARG ANSIBLE_GALAXY_CLI_ROLE_OPTS=--ignore-certs
 ENV UV_LINK_MODE=copy
 ENV UV_PROJECT_ENVIRONMENT=/home/runner/.venv
 RUN apt-get update -qq && \
-    apt-get install sudo git apt-utils pwgen gnupg curl -y && \
+    apt-get install sudo git apt-utils pwgen gnupg curl unzip -y && \
     apt-get clean && \
     rm -rf /usr/share/doc/* /usr/share/man/* /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
 
 WORKDIR /build
 COPY ansible/pyproject.toml /build/pyproject.toml
 COPY ansible/uv.lock /build/uv.lock
 COPY ansible/requirements.yml /build/requirements.yml
 
-# Install OpenTofu from dedicated image
-COPY --from=tofu /usr/local/bin/tofu /usr/local/bin/tofu
-
-# Install kubectl and Helm from dedicated images
-COPY --from=kubectl /usr/local/bin/kubectl /usr/local/bin/kubectl
-COPY --from=helm /usr/bin/helm /usr/local/bin/helm
-
+ENV PATH="/home/runner/.local/share/mise/shims:${PATH}"
 ENV USER=runner
 ENV FOLDER=/home/runner
 RUN /usr/sbin/groupadd $USER && \
@@ -44,7 +32,9 @@ RUN /usr/sbin/groupadd $USER && \
     echo $USER 'ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers && \
     echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.bashrc && \
     echo 'case ":$PATH:" in *:/home/runner/.venv/bin:*) ;; *) export PATH="/home/runner/.venv/bin:$PATH" ;; esac' >> /home/runner/.profile && \
-    mkdir -p /home/runner/.ansible/roles /home/runner/.ansible/collections /home/runner/.local /home/runner/.cache /home/runner/.config /home/runner/.ssh && \
+    echo 'case ":$PATH:" in *:/home/runner/.local/share/mise/shims:*) ;; *) export PATH="/home/runner/.local/share/mise/shims:$PATH" ;; esac' >> /home/runner/.bashrc && \
+    echo 'case ":$PATH:" in *:/home/runner/.local/share/mise/shims:*) ;; *) export PATH="/home/runner/.local/share/mise/shims:$PATH" ;; esac' >> /home/runner/.profile && \
+    mkdir -p /home/runner/.ansible/roles /home/runner/.ansible/collections /home/runner/.local /home/runner/.cache /home/runner/.config/mise /home/runner/.ssh && \
     chmod 700 /home/runner/.ssh && \
     chown -R $USER:$USER /home/runner
 
@@ -57,6 +47,10 @@ RUN for dir in \
     do mkdir -p $dir ; chown $USER:$USER $dir; chmod 775 $dir ; done
 
 USER $USER
+
+# Install the CLI tools pinned in .mise.toml with mise (same mechanism as the host)
+COPY --chown=runner:runner .mise.toml /home/runner/.config/mise/config.toml
+RUN mise install && mise reshim
 
 # Install python dependencies
 RUN uv sync --frozen --no-dev
