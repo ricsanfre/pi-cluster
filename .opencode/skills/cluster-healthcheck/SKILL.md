@@ -21,6 +21,10 @@ commands are `OPS-003`; this skill is the agent orchestration.
    restate it; record only abnormal results.
 3. **End-to-end checks.** Use the commands in `OPS-003`:
    - metrics: firing alerts and scrape targets;
+   - control plane: `slow_apply`, CP `MemAvailable`, k3s process restarts (`CLUSTER-019`); if a
+     cascade is active, stop and report — do not reconcile or merge in that window;
+   - observability: `up{job="vault"}` and the Prometheus pod's `vault-agent` sidecar (`OBS-001`
+     cold-boot injector race);
    - logs: Loki targets, fluentd queue/retry and `BufferOverflow`, per-host ingestion;
    - traces: Tempo ingester restarts and the `lastState.terminated.reason` (OOM vs liveness);
    - SSO: Keycloak OIDC discovery and the Grafana login form for `client_id=grafana`;

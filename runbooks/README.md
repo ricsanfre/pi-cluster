@@ -23,7 +23,7 @@ If no runbook covers the situation, start from a triage runbook (`GITOPS-002`, `
 | Domain | File | Runbook IDs |
 | --- | --- | --- |
 | Bootstrap and Recovery | [`cluster/bootstrap-recovery.md`](cluster/bootstrap-recovery.md) | `CLUSTER-001`, `CLUSTER-002` (backlog: `CLUSTER-003`) |
-| Nodes and Capacity | [`cluster/nodes-capacity.md`](cluster/nodes-capacity.md) | `CLUSTER-010` … `CLUSTER-012`, `CLUSTER-014` … `CLUSTER-018` (backlog: `CLUSTER-013`) |
+| Nodes and Capacity | [`cluster/nodes-capacity.md`](cluster/nodes-capacity.md) | `CLUSTER-010` … `CLUSTER-012`, `CLUSTER-014` … `CLUSTER-019` (backlog: `CLUSTER-013`) |
 | GitOps and Release Operations | [`cluster/gitops-release.md`](cluster/gitops-release.md) | `GITOPS-001` … `GITOPS-007` |
 | Security and Access | [`cluster/security-access.md`](cluster/security-access.md) | `SEC-001` … `SEC-003` (backlog: `SEC-004`, `SEC-005`) |
 | Upgrades and Change Management | [`cluster/change-management.md`](cluster/change-management.md) | `CHANGE-001` … `CHANGE-003` (backlog: `CHANGE-004`) |
@@ -106,6 +106,7 @@ References:
 - [`CLUSTER-016` Node Image Cache and Disk Headroom](cluster/nodes-capacity.md#runbook-cluster-016)
 - [`CLUSTER-017` Live-Cluster OS Patch (Rolling)](cluster/nodes-capacity.md#runbook-cluster-017)
 - [`CLUSTER-018` Post-Boot Ambient Enrolment and Pod Health](cluster/nodes-capacity.md#runbook-cluster-018)
+- [`CLUSTER-019` Control-Plane k3s Self-Restart Cascade](cluster/nodes-capacity.md#runbook-cluster-019)
 - `CLUSTER-013` Cluster Capacity Expansion Checklist
 
 #### GitOps and Release Operations
@@ -185,7 +186,7 @@ References:
 
 #### Elastic and Logging
 
-- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards/data-stream recovery, corrupt-translog write-index recovery, and ext4 `fsck` on a Longhorn volume
+- [`ELASTIC-001` Elasticsearch Red or Yellow Cluster Recovery](components/elastic-logging.md#runbook-elastic-001) — includes corrupt shards/data-stream recovery, corrupt-translog write-index recovery, and manual detach/attach + ext4 `fsck` on a Longhorn volume
 - `ELASTIC-002` Kibana Unavailability Triage
 - `ELASTIC-003` Fluent Bit and Fluentd Ingestion Failure
 - `ELASTIC-004` ILM and Index Template Drift Recovery

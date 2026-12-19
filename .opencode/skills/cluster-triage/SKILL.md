@@ -50,7 +50,9 @@ kubectl -n kube-system get events --sort-by=.lastTimestamp | tail -30
 ```
 
 On K3s, `kube-system` includes CoreDNS, metrics-server, and local-path. For HA control plane issues,
-check that the kube-vip VIP is reachable and that all servers agree on the API endpoint.
+check that the kube-vip VIP is reachable and that all servers agree on the API endpoint. On the 4 GB
+control-plane Pis, also check k3s process start times and `slow_apply` when the API is slow or
+controllers restart — that is the `CLUSTER-019` cascade; do not reconcile or merge during it.
 
 ### 4. Flux sources and Kustomizations
 
@@ -152,6 +154,7 @@ and that backups are still landing.
 | --- | --- | --- |
 | API server unreachable, all nodes NotReady | etcd quorum loss or kube-vip endpoint | `CLUSTER-014` |
 | API `ServiceUnavailable`; a node answers TCP 22 but never sends a banner | Control-plane node hung at userspace level (often under-voltage) | `CLUSTER-014` |
+| Control-plane k3s exits `status=1` / `leaderelection lost`; `slow_apply` spikes, CP memory <1 GiB | 4 GB CP memory-pressure self-restart cascade | `CLUSTER-019` |
 | `ping` to `10.0.0.x` fails, everything "looks down" | Gateway rejects IPv4 ICMP by design — not a fault | `CLUSTER-014` |
 | Kustomization stuck `False`, no new revision | Git source cannot fetch (auth, branch, network) | `GITOPS-001` |
 | One Kustomization `False`, others fine | Manifest/patch error or missing dependency | `GITOPS-002` |
@@ -164,6 +167,7 @@ and that backups are still landing.
 | Keycloak login broken, CNPG unhealthy | Database failover or config drift | `KEYCLOAK-006`, `KEYCLOAK-008` |
 | S3 backups failing | RustFS outage or credentials | `MINIO-001`, `MINIO-003` |
 | Elasticsearch red/yellow | Disk watermark, node loss, shard allocation | `ELASTIC-001` |
+| Prometheus `vault` target down with `unable to read auth` after boot | vault-agent injector missed the Prometheus pod (`failurePolicy: Ignore`) | `OBS-001` |
 
 ## Stop conditions
 
