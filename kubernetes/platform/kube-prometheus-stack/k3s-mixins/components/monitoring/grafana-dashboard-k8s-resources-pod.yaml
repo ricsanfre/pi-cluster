@@ -239,6 +239,183 @@ spec:
                     "uid": "-- Mixed --"
                 },
                 "fieldConfig": {
+                    "defaults": {
+                        "custom": {
+                            "fillOpacity": 10,
+                            "showPoints": "never",
+                            "spanNulls": true
+                        },
+                        "unit": "percentunit"
+                    }
+                },
+                "gridPos": {
+                    "h": 7,
+                    "w": 24,
+                    "x": 0,
+                    "y": 14
+                },
+                "id": 3,
+                "interval": "$interval",
+                "options": {
+                    "legend": {
+                        "asTable": true,
+                        "calcs": [
+                            "lastNotNull"
+                        ],
+                        "displayMode": "table",
+                        "placement": "right",
+                        "showLegend": true
+                    },
+                    "tooltip": {
+                        "mode": "single"
+                    }
+                },
+                "pluginVersion": "v13.0.0",
+                "targets": [
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_cpu_waiting_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Some (waiting)"
+                    },
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_cpu_stalled_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Full (stalled)"
+                    }
+                ],
+                "title": "CPU Pressure",
+                "type": "timeseries"
+            },
+            {
+                "datasource": {
+                    "type": "datasource",
+                    "uid": "-- Mixed --"
+                },
+                "fieldConfig": {
+                    "defaults": {
+                        "custom": {
+                            "fillOpacity": 10,
+                            "showPoints": "never",
+                            "spanNulls": true
+                        },
+                        "unit": "percentunit"
+                    }
+                },
+                "gridPos": {
+                    "h": 7,
+                    "w": 24,
+                    "x": 0,
+                    "y": 21
+                },
+                "id": 4,
+                "interval": "$interval",
+                "options": {
+                    "legend": {
+                        "asTable": true,
+                        "calcs": [
+                            "lastNotNull"
+                        ],
+                        "displayMode": "table",
+                        "placement": "right",
+                        "showLegend": true
+                    },
+                    "tooltip": {
+                        "mode": "single"
+                    }
+                },
+                "pluginVersion": "v13.0.0",
+                "targets": [
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_memory_waiting_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Some (waiting)"
+                    },
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_memory_stalled_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Full (stalled)"
+                    }
+                ],
+                "title": "Memory Pressure",
+                "type": "timeseries"
+            },
+            {
+                "datasource": {
+                    "type": "datasource",
+                    "uid": "-- Mixed --"
+                },
+                "fieldConfig": {
+                    "defaults": {
+                        "custom": {
+                            "fillOpacity": 10,
+                            "showPoints": "never",
+                            "spanNulls": true
+                        },
+                        "unit": "percentunit"
+                    }
+                },
+                "gridPos": {
+                    "h": 7,
+                    "w": 24,
+                    "x": 0,
+                    "y": 28
+                },
+                "id": 5,
+                "interval": "$interval",
+                "options": {
+                    "legend": {
+                        "asTable": true,
+                        "calcs": [
+                            "lastNotNull"
+                        ],
+                        "displayMode": "table",
+                        "placement": "right",
+                        "showLegend": true
+                    },
+                    "tooltip": {
+                        "mode": "single"
+                    }
+                },
+                "pluginVersion": "v13.0.0",
+                "targets": [
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_io_waiting_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Some (waiting)"
+                    },
+                    {
+                        "datasource": {
+                            "type": "prometheus",
+                            "uid": "${datasource}"
+                        },
+                        "expr": "sum by (container) (rate(container_pressure_io_stalled_seconds_total{job=\"kubelet\", cluster=\"$cluster\", namespace=\"$namespace\", pod=\"$pod\", container!=\"\"}[$__rate_interval]))",
+                        "legendFormat": "{{container}} - Full (stalled)"
+                    }
+                ],
+                "title": "I/O Pressure",
+                "type": "timeseries"
+            },
+            {
+                "datasource": {
+                    "type": "datasource",
+                    "uid": "-- Mixed --"
+                },
+                "fieldConfig": {
                     "overrides": [
                         {
                             "matcher": {
@@ -258,9 +435,9 @@ spec:
                     "h": 7,
                     "w": 24,
                     "x": 0,
-                    "y": 14
+                    "y": 35
                 },
-                "id": 3,
+                "id": 6,
                 "pluginVersion": "v13.0.0",
                 "targets": [
                     {
@@ -426,9 +603,9 @@ spec:
                     "h": 7,
                     "w": 24,
                     "x": 0,
-                    "y": 21
+                    "y": 42
                 },
-                "id": 4,
+                "id": 7,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -502,9 +679,9 @@ spec:
                     "h": 7,
                     "w": 24,
                     "x": 0,
-                    "y": 28
+                    "y": 49
                 },
-                "id": 5,
+                "id": 8,
                 "pluginVersion": "v13.0.0",
                 "targets": [
                     {
@@ -657,9 +834,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 0,
-                    "y": 35
+                    "y": 56
                 },
-                "id": 6,
+                "id": 9,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -708,9 +885,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 12,
-                    "y": 35
+                    "y": 56
                 },
-                "id": 7,
+                "id": 10,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -759,9 +936,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 0,
-                    "y": 42
+                    "y": 63
                 },
-                "id": 8,
+                "id": 11,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -810,9 +987,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 12,
-                    "y": 42
+                    "y": 63
                 },
-                "id": 9,
+                "id": 12,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -861,9 +1038,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 0,
-                    "y": 49
+                    "y": 70
                 },
-                "id": 10,
+                "id": 13,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -912,9 +1089,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 12,
-                    "y": 49
+                    "y": 70
                 },
-                "id": 11,
+                "id": 14,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -963,9 +1140,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 0,
-                    "y": 56
+                    "y": 77
                 },
-                "id": 12,
+                "id": 15,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -1022,9 +1199,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 12,
-                    "y": 56
+                    "y": 77
                 },
-                "id": 13,
+                "id": 16,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -1081,9 +1258,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 0,
-                    "y": 63
+                    "y": 84
                 },
-                "id": 14,
+                "id": 17,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -1132,9 +1309,9 @@ spec:
                     "h": 7,
                     "w": 12,
                     "x": 12,
-                    "y": 63
+                    "y": 84
                 },
-                "id": 15,
+                "id": 18,
                 "interval": "$interval",
                 "options": {
                     "legend": {
@@ -1201,9 +1378,9 @@ spec:
                     "h": 7,
                     "w": 24,
                     "x": 0,
-                    "y": 70
+                    "y": 91
                 },
-                "id": 16,
+                "id": 19,
                 "pluginVersion": "v13.0.0",
                 "targets": [
                     {
