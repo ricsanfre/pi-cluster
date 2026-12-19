@@ -42,9 +42,11 @@ Key facts:
   v1 engine cleanup placeholders (often the parent of `volume-head`). **Do not delete them
   manually**: they clear by themselves as adjacent snapshot chains merge (4 of 15 cleared during the
   2026-12-19 cleanup); re-check after the next backup.
-- `auto-cleanup-when-delete-backup` is **false** on this cluster (verified 2026-12-19): deleting a
-  `backups.longhorn.io` CR removes the backup from the RustFS target but leaves its local
-  `snapshots.longhorn.io` CR behind. Delete the backup CR, then its snapshot CR separately.
+- `auto-cleanup-when-delete-backup` was **false** during the 2026-12-19 cleanup (verified). PR #2193
+  sets `autoCleanupSnapshotWhenDeleteBackup: true` in the Longhorn Helm values; until that change is
+  reconciled, deleting a `backups.longhorn.io` CR removes the backup from the RustFS target but
+  leaves its local `snapshots.longhorn.io` CR behind. Delete the backup CR, then its snapshot CR
+  separately.
 - Longhorn performs a block-reference GC when a backup is deleted: blocks still referenced by another
   backup stay in the RustFS target, so deleting an older incremental backup does not break newer
   backups of the same volume.
@@ -117,7 +119,8 @@ comm -23 \
 # 1. Remove the backup from the RustFS target (blocks shared with surviving backups are kept).
 kubectl --context picluster-prod -n longhorn-system delete backups.longhorn.io <backup-name> --timeout=240s
 
-# 2. Required because auto-cleanup-when-delete-backup=false: delete its local snapshot separately.
+# 2. Delete its local snapshot separately unless autoCleanupSnapshotWhenDeleteBackup already did
+#    it (PR #2193); treat NotFound as success when Longhorn has already cleaned the snapshot.
 kubectl --context picluster-prod -n longhorn-system delete snapshots.longhorn.io <snapshot-name> --timeout=240s
 
 # 3. Remove the stale CSI objects (only after the Velero backup is gone).
@@ -150,6 +153,12 @@ Watch the next scheduled expiry and confirm its Longhorn backups/snapshots/VSCs 
 If they remain (known failure mode with `velero-longhorn-backup-vsc` `deletionPolicy: Retain` and
 `type: bak`), stop relying on cleanup and open a design/PR fix rather than repeating manual
 deletions.
+
+Prevention in Git (PR #2193): `autoCleanupSnapshotWhenDeleteBackup: true` plus a daily
+`snapshot-delete` `RecurringJob` (`groups: [default]`, `retentionPolicy: count-based`, `retain: 1`,
+06:00 UTC). After `longhorn-app` reconciles, expect at most one local snapshot per volume (plus
+v1 `markRemoved` placeholders); verify the first 06:00 UTC run with `df -BG /storage` and a
+`BACKUP-001` restore drill.
 
 Verify:
 
@@ -191,8 +200,9 @@ snapshot CRs + 7 stale `VolumeSnapshot`/`VolumeSnapshotContent` objects (snapsho
 (~48 GiB freed); node-hp-3 73→64 % used / 48→63 GiB free; the `/storage` alert cleared. 19/19
 volumes stayed `attached`/`healthy`; Longhorn backup target and Velero backups healthy. Left in
 place: 11 `markRemoved` placeholders (do not force-delete) and the 195 live-backup snapshots.
-Follow-up: retention leak (`velero-longhorn-backup-vsc` Retain; `auto-cleanup-when-delete-backup=false`)
-and `full-20261120121153` expiry at 2026-12-20 12:11Z.
+Follow-up: PR #2193 enables `autoCleanupSnapshotWhenDeleteBackup` and a daily `snapshot-delete`
+RecurringJob (retain 1); reconcile `longhorn-app`, then verify the first 06:00 UTC prune and a
+`BACKUP-001` restore drill. Watch `full-20261120121153` expiry at 2026-12-20 12:11Z.
 
 References:
 - `runbooks/cluster/nodes-capacity.md#runbook-cluster-016` — node root filesystem/image cache (`/`), not Longhorn
