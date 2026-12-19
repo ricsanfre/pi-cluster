@@ -104,6 +104,12 @@ Symptom-to-runbook index for triage. Canonical catalog: [`runbooks/README.md`](.
 
 `MINIO-*` IDs are historical; the deployed object store is RustFS.
 
+### Longhorn — `runbooks/components/longhorn.md`
+
+| ID | Use when |
+| --- | --- |
+| `LONGHORN-001` | `/storage` is filling, `NodeFilesystemSpaceFillingUp` fires on a Longhorn node, or snapshot/backup chains and orphaned backups need cleanup |
+
 ### Elastic and logging — `runbooks/components/elastic-logging.md`
 
 | ID | Use when |
