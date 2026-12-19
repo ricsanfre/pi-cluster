@@ -156,6 +156,14 @@ PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-st
 $PROM?query=ALERTS%7Balertstate%3D%22firing%22%7D
 $PROM?query=count(up%7Bjob%3D~%22loki.*%22%7D)%20by%20(job)
 
+# Control plane / boot-order checks (CLUSTER-019, OBS-001)
+PROM_PROXY='/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
+kubectl --context picluster-prod get --raw "${PROM_PROXY}?query=sum(rate(etcd_server_slow_apply_total%5B5m%5D))*60"
+kubectl --context picluster-prod get --raw "${PROM_PROXY}?query=node_memory_MemAvailable_bytes%7Binstance%3D~%2210.0.0.(12%7C13%7C14):9100%22%7D"
+kubectl $CTX -n kube-prom-stack get pod prometheus-kube-prometheus-stack-0 \
+  -o jsonpath='{.spec.containers[*].name}{"\n"}{.spec.initContainers[*].name}{"\n"}'
+kubectl --context picluster-prod get --raw "${PROM_PROXY}?query=up%7Bjob%3D%22vault%22%7D"
+
 # Logs
 kubectl $CTX -n loki get servicemonitors,grafanadashboards
 kubectl $CTX -n fluent logs deploy/fluentd --since=15m | grep -E 'BufferOverflow|skip invalid event|overflow_action'
@@ -194,6 +202,8 @@ Verify:
 - Every closed item names the PR/commit or command that proves it.
 - No "firing" claim without a current `ALERTS` query.
 - The snapshot values are from this run, not copied.
+- Before proposing any change, confirm the control plane is not in a `CLUSTER-019` cascade (`slow_apply`
+  elevated or CP `MemAvailable` below ~1.2 GiB): do not reconcile or merge in that window.
 - Every open dependency PR appears in a batch in the backlog plan, no batch claims a merge that is not in
   the git history, and no parked or blocked PR has been folded into a batch.
 
@@ -206,5 +216,6 @@ References:
 - `.opencode/skills/cluster-triage/SKILL.md` - sweep order and healthy signals.
 - `.opencode/skills/cluster-healthcheck/SKILL.md` - agent orchestration of this runbook.
 - `runbooks/components/observability.md` - `OBS-001`, `OBS-004`.
+- `runbooks/cluster/nodes-capacity.md` - `CLUSTER-014`, `CLUSTER-019`.
 - `operational-status/README.md` - layout and rules for the rolling status files.
 - `operational-status/<cluster>/cluster-status.md` - current state and work queue.

@@ -855,3 +855,141 @@ the `keycloak` StatefulSet, and recreating the otel pod, restored all three. The
 
 **Upstream note.** The ordering race is in the CNI agent's post-boot reconciliation, not in this
 repository; the durable fix is upstream. Until then, this check belongs in the post-boot routine.
+
+## CLUSTER-019 Control-Plane k3s Self-Restart Cascade
+
+<a id="runbook-cluster-019"></a>
+Runbook ID: `CLUSTER-019`
+Owner: Platform
+Severity: `SEV-1`
+
+Objective: Recognise and safely ride out the 4 GB control-plane memory-pressure cascade where one
+or more k3s servers exit with status 1 after controller lease renewals time out under an etcd
+slow-apply storm, and systemd restarts them automatically.
+
+Preconditions:
+- SSH access to `node2`, `node3`, `node4` and `kubectl --context picluster-prod`.
+- A Longhorn/etcd backup or the incident timeline is not required to recover: the expected path is
+  automatic recovery by systemd.
+- Do **not** remove an etcd member, delete a `Node` object or etcd data, or deliberately restart the
+  remaining healthy control-plane member during the window.
+
+Procedure:
+
+1. Confirm the nodes themselves are up (this is a k3s process restart, not a hung node or reboot).
+
+```bash
+for h in node2 node3 node4; do
+  echo "== $h"
+  ssh "$h" 'uptime; date -u; sudo -n vcgencmd get_throttled; ps -eo pid,lstart,etime,comm | grep k3s-server'
+done
+```
+
+Expect unchanged node uptime, `throttled=0x0` (no active throttling), and a recent `k3s-server`
+start time on the affected node(s). A node that accepts SSH but is stuck elsewhere is `CLUSTER-014`.
+
+2. Confirm the cascade signature in the k3s journal: lease renewal failures followed by exit
+   `status=1` and a systemd restart.
+
+```bash
+for h in node2 node3 node4; do
+  echo "== $h"
+  ssh "$h" 'sudo -n journalctl -u k3s --since "-20 min" --no-pager \
+    | grep -E "Failed to renew lease|leaderelection lost|Main process exited|Starting k3s" | tail -20'
+done
+```
+
+Signals: `Failed to renew lease ... context deadline exceeded` for `kube-controller-manager` or
+`k3s-cloud-controller-manager`, `leaderelection lost/stopped`, `k3s.service: Main process exited,
+code=exited, status=1/FAILURE`, then `Starting k3s`. `apply request took too long` warnings in the
+same window confirm the etcd-side pressure.
+
+3. Measure the pressure and watch the leader. Expect `slow_apply` far above the ~1.3/min baseline
+   (hundreds to >1000/min observed), leader changes, high load and CP `MemAvailable` near or below
+   ~1 GiB.
+
+```bash
+P='/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query='
+kubectl --context picluster-prod get --raw "${P}sum(rate(etcd_server_slow_apply_total%5B5m%5D))*60"
+kubectl --context picluster-prod get --raw "${P}etcd_server_is_leader"
+kubectl --context picluster-prod get --raw "${P}increase(etcd_server_leader_changes_seen_total%5B15m%5D)"
+kubectl --context picluster-prod get --raw "${P}node_load1%7Binstance%3D~%2210.0.0.(12%7C13%7C14):9100%22%7D"
+kubectl --context picluster-prod get --raw "${P}node_memory_MemAvailable_bytes%7Binstance%3D~%2210.0.0.(12%7C13%7C14):9100%22%7D"
+```
+
+4. Let systemd finish the restarts. Do not run Flux reconciles, PR merges, pod rollouts or other
+   API-heavy work while `slow_apply` is elevated; those add the load that keeps the cascade going.
+   Poll lightly instead.
+
+```bash
+kubectl --context picluster-prod get nodes
+kubectl --context picluster-prod get pods -A --no-headers \
+  | awk '{split($3,a,"/"); if (a[1]!=a[2] && $4!="Completed") print}'
+flux --context picluster-prod get kustomizations -A | awk 'NR==1 || $5!="True"'
+```
+
+5. Watch the decay once every k3s server has restarted fresh. `slow_apply` should fall to single
+   digits per minute within a few minutes, the leader should stay put and loads should drop to the
+   usual 1–4. The `etcdMemberCommunicationSlow` alerts are 5-minute-window residuals from the leader
+   churn; let them clear before closing.
+
+```bash
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=ALERTS{alertstate="firing"}'
+```
+
+6. If k3s restarts repeatedly on the same node, the API stays unavailable, or a node never returns,
+   stop treating it as a self-limiting cascade: follow `CLUSTER-014` for quorum/API recovery or
+   escalate. Before any manual intervention capture the evidence (per-process memory and the API
+   request mix).
+
+```bash
+ssh <node> 'ps -eo pid,rss,etime,comm | grep k3s-server'
+ssh <node> 'free -m; cat /proc/loadavg'
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=sum%20by%20(resource%2Cverb)%20(rate(apiserver_request_total%5B2m%5D))'
+```
+
+7. Do not merge or reconcile batches until `slow_apply` is near baseline and CP `MemAvailable` is
+   above ~1.2 GiB for a sustained period. Then resume normal work one PR per settle cycle.
+
+Verify:
+
+```bash
+kubectl --context picluster-prod get nodes
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=sum(rate(etcd_server_slow_apply_total%5B5m%5D))*60'
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=etcd_server_has_leader'
+```
+
+Healthy: 7/7 nodes `Ready`; `slow_apply` near the ~1.3/min baseline (well under 10/min); etcd 3/3
+`has_leader=1` with no leader changes over the last 15 minutes; no new k3s process start times; CP
+`MemAvailable` >1.2 GiB; all Kustomizations `True`; the residual `etcdMemberCommunicationSlow`
+alerts cleared.
+
+Rollback:
+
+1. There is no manifest change; systemd (`Restart=always`) is the recovery mechanism. If k3s exits
+   more than twice on a node in 10 minutes or the API is unavailable, switch to `CLUSTER-014` and
+   escalate. Never delete etcd data or a member to force an election.
+2. If a node does not return after systemd retries, treat it as a node/power problem
+   (`CLUSTER-014`, `CLUSTER-015`), not as a k3s configuration problem.
+
+References:
+
+- `CLUSTER-014` — hung node, etcd quorum loss and the post-rejoin `slow_apply` burst.
+- `CLUSTER-015` — under-voltage and throttling triage (rule out active power faults first).
+- `OPS-003` — healthcheck sweep and CP/RSS measurements.
+- `operational-status/prod/incidents/2026-12-07-k3s-self-restart-cascade.md` and
+  `operational-status/prod/incidents/2026-12-19-k3s-self-restart-cascade.md` — incident records.
+
+**Incident record (2026-12-07 and 2026-12-19).** The 4 GB control-plane Pis run embedded etcd,
+apiserver and kubelet in one process on a USB-bridged SSD. Under post-boot or merge/reconcile load,
+memory headroom fell to ~0.8 GiB, `slow_apply` spiked (72/min on 12-07; **1345/min on 12-19**), the
+etcd warning-log flood added disk/CPU pressure, controller lease renewals timed out and k3s exited
+`status=1`. On 12-19 node4 restarted 09:24:19, node2 exited 09:29:19 (systemd restart 09:29:24) and
+node3 restarted 09:30:39; the leader moved node4→node2→node3→node2. Once all three were fresh,
+`slow_apply` fell to ~5/min and loads 1.9–3.0 within minutes. No node rebooted; no throttling; no
+data-bearing pods or the Elasticsearch pod restarted (some controllers did). Capture per-process RSS
+on recurrence — the dominant memory consumer is still unidentified.

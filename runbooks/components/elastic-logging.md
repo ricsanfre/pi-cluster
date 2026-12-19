@@ -216,14 +216,19 @@ Preconditions:
 - Elasticsearch is down for the duration; the ES StatefulSet and the ECK operator must not
   reconcile.
 - The volume is not mounted on the node.
-- There is no snapshot repository (check `_snapshot/_all`); if there is one, prefer a restore.
+- If Elasticsearch is reachable and the snapshot repository exists (check `_snapshot/_all`), prefer
+  restoring the affected indices from its last snapshot. When Elasticsearch cannot start because the
+  volume will not mount, keep a Longhorn snapshot/backup as the recovery asset and proceed with the
+  manual fsck below.
 
 Procedure:
 
-1. Stop reconciliation and the pod. The ECK operator is a StatefulSet in the `elastic` namespace;
-   scale it and the ES StatefulSet to 0.
+1. Stop reconciliation and the pod. Suspend the Flux Kustomization first so its health checks and
+   reconciles do not fight the scale-down; the ECK operator is a StatefulSet in the `elastic`
+   namespace, so scale it and the ES StatefulSet to 0.
 
 ```bash
+flux suspend kustomization elastic-stack-app -n flux-system
 kubectl -n elastic scale sts elastic-operator --replicas=0
 kubectl -n elastic scale sts efk-es-default --replicas=0
 # wait for the pod gone and the Longhorn volume detached
@@ -267,20 +272,30 @@ ssh <node> 'sudo fsck.ext4 -f -y /dev/longhorn/<volume>'
 ```
 
 `fsck` returns 1 when it corrected errors ("FILE SYSTEM WAS MODIFIED"); uncorrected errors mean stop
-and assess the data loss.
+and assess the data loss. Observed 2026-12-19: on the freshly reattached device `fsck.ext4 -f -y`
+returned `0` (clean), yet the mount failure cleared after the detach/attach and ES recovered without
+data loss. Always run the fsck, and inspect the ES startup log for `failed recovery` in step 5.
 
 4. Detach and restore. Delete the manual `VolumeAttachment`; if it hangs on the `longhorn.io`
-   finalizer, remove the finalizer so the volume detaches, then scale the StatefulSets back.
+   finalizer, remove the finalizer so the volume detaches, then scale the operator up **first** and
+   the StatefulSet second, and resume Flux.
 
 ```bash
 kubectl -n longhorn-system delete volumeattachment.longhorn.io <volume>
 # if it is stuck Terminating with the longhorn.io finalizer:
 kubectl -n longhorn-system patch volumeattachment.longhorn.io <volume> \
   --type merge -p '{"metadata":{"finalizers":[]}}'
-# wait for detached, then:
-kubectl -n elastic scale sts efk-es-default --replicas=1
+# wait for detached, then operator first, STS second:
 kubectl -n elastic scale sts elastic-operator --replicas=1
+kubectl -n elastic scale sts efk-es-default --replicas=1
+flux resume kustomization elastic-stack-app -n flux-system
+flux reconcile kustomization elastic-stack-app --with-source
 ```
+
+Longhorn's admission webhook re-adds the `longhorn.io` finalizer on every `VolumeAttachment` update,
+so deleting the object makes Longhorn recreate an empty placeholder owned by the Volume. That is
+expected: success is an empty `spec.attachmentTickets` and the volume `detached`, not an absent
+object. Do not keep deleting the placeholder.
 
 5. After ES starts, the ext4 may be clean but **Lucene shards may still be corrupt** (the ES log
    shows `failed recovery`). Follow "Corrupt primary shards" above (rollover →
@@ -303,6 +318,14 @@ Rollback / caveats:
   attachment tickets conflict.
 - Deleting the PVC (fresh volume) is the last resort and loses all ES data; prefer the fsck and the
   shard cleanup.
+
+**Incident record (2026-12-19).** A cold boot left the ES data volume with kubelet `fsck -a` errors
+(`Invalid inode number for '.' in directory inode …`). Following this procedure, the manual
+`fsck.ext4 -f -y` on the reattached device returned clean (`rc=0`) and the fresh detach/attach cleared
+the mount; ES started and recovered to yellow with 121 active primaries and 0 unassigned primaries, no
+Lucene `failed recovery`, and no data loss. The `VolumeAttachment` delete triggered the empty
+placeholder recreate described in step 4. A leftover `readyToUse=false`, size-0 Longhorn snapshot
+remained on the volume; inspect it before removing it once ES is healthy.
 
 ### Volume stuck after a pod recreate (`applyFSGroup … bad message`)
 

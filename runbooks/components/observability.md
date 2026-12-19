@@ -9,22 +9,26 @@ Severity: `SEV-2`
 
 Objective: Restore monitoring visibility when scrape targets disappear or are down.
 
+Preconditions:
+- `kubectl` with the `picluster-prod` context and `flux` installed.
+- `kubectl --context picluster-prod` access to the `kube-prom-stack` namespace.
+
 Procedure:
 
 1. Identify missing targets in Prometheus UI and confirm namespace/workload impact.
 2. Check ServiceMonitor/PodMonitor existence and selector alignment.
 
 ```bash
-kubectl get servicemonitor,podmonitor -A | grep -i <target>
-kubectl -n <ns> get svc,pods --show-labels
+kubectl --context picluster-prod get servicemonitor,podmonitor -A | grep -i <target>
+kubectl --context picluster-prod -n <ns> get svc,pods --show-labels
 ```
 
 3. Validate scrape endpoint reachability and TLS/auth requirements.
 4. Check Prometheus and operator logs.
 
 ```bash
-kubectl -n monitoring logs deploy/kube-prometheus-stack-operator --tail=200
-kubectl -n monitoring get pods
+kubectl --context picluster-prod -n kube-prom-stack logs deploy/kube-prometheus-stack-operator --tail=200
+kubectl --context picluster-prod -n kube-prom-stack get pods
 ```
 
 5. Fix labels/selectors/ports/certs in Git and reconcile.
@@ -38,6 +42,52 @@ Rollback:
 
 1. Revert monitor changes to last known-good commit.
 2. Reconcile monitoring Kustomization.
+
+### Known failure: `vault` target down with `unable to read auth` after a cold boot
+
+Symptom: `up{job="vault"}` is `0` and the Prometheus targets API shows the scrape error
+`unable to read auth` for `https://vault.homelab.ricsanfre.com:8200/v1/sys/metrics`. Vault itself
+answers `200` on `/v1/sys/health`.
+
+Cause: `vault-agent-injector` has `failurePolicy: Ignore`. A Prometheus pod created during boot
+before the injector was Ready is never mutated: it has no `vault-agent` sidecar and no
+`/vault/secrets/token`, while the scrape config in
+`kubernetes/platform/kube-prometheus-stack/app/components/vault-agent/values.yaml` references that
+credentials file.
+
+1. Confirm the missing injection on the pod.
+
+```bash
+kubectl --context picluster-prod -n kube-prom-stack get pod prometheus-kube-prometheus-stack-0 \
+  -o jsonpath='{.spec.containers[*].name}{"\n"}{.spec.initContainers[*].name}{"\n"}'
+kubectl --context picluster-prod -n vault get pods
+```
+
+Healthy: `vault-agent` is in `spec.containers` and `vault-agent-init` is in `spec.initContainers`;
+the `vault-agent-injector` pod is `1/1`. If they are absent and the injector is now Ready, continue.
+
+2. Recreate the Prometheus pod so the StatefulSet controller creates it again with the injector ready.
+
+```bash
+kubectl --context picluster-prod -n kube-prom-stack delete pod prometheus-kube-prometheus-stack-0
+kubectl --context picluster-prod -n kube-prom-stack wait pod/prometheus-kube-prometheus-stack-0 \
+  --for=condition=Ready --timeout=180s
+```
+
+3. Verify the target and Vault metrics.
+
+```bash
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=up{job="vault"}'
+kubectl --context picluster-prod get --raw \
+  '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=vault_core_unsealed'
+kubectl --context picluster-prod -n kube-prom-stack get pvc
+```
+
+Healthy: `up{job="vault"}` is `1`, `vault_core_unsealed` is `1`, and the Prometheus TSDB PVC remains
+`Bound`. No manifest change is needed; the PVC is retained across the pod recreate. Rollback: the
+StatefulSet recreates the pod; if it does not become Ready, inspect its events before taking further
+action and do not delete the PVC.
 
 ## OBS-002 Alertmanager Notification Failures
 

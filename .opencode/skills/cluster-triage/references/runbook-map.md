@@ -21,6 +21,7 @@ Symptom-to-runbook index for triage. Canonical catalog: [`runbooks/README.md`](.
 | `CLUSTER-014` | Cluster API unavailable; a node accepts TCP but never sends a banner; etcd reports no quorum |
 | `CLUSTER-015` | Raspberry Pi under-voltage, throttling, or power triage |
 | `CLUSTER-016` | Node root filesystem low; image cache is the dominant consumer |
+| `CLUSTER-019` | Control-plane k3s processes restart/exit `status=1` with `leaderelection lost`, elevated `slow_apply` and low CP memory |
 
 ### GitOps and release — `runbooks/cluster/gitops-release.md`
 
