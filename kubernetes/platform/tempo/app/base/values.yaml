@@ -4,11 +4,11 @@
 # replicas and metrics-generator enablement are overlay concerns.
 
 # Pin the image independently of the chart appVersion (1.64.0 ships 2.10.0).
-# 2.10.10 carries the security fixes; the mixin pin in components/monitoring
+# 2.10.11 carries the security fixes; the mixin pin in components/monitoring
 # must match this tag, not the chart appVersion.
 tempo:
   image:
-    tag: "2.10.10"
+    tag: "2.10.11"
 
 streamOverHTTPEnabled: true
 
