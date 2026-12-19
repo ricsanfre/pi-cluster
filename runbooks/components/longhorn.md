@@ -39,7 +39,15 @@ Key facts:
   orphaned only when its Velero backup CR is gone / expired **and** no live `VolumeSnapshotContent`
   points at it.
 - `spec.createSnapshot: false` + `status.markRemoved: true` snapshot CRs created during a backup are
-  cleanup placeholders, not regular snapshots; inspect them if they persist across a backup cycle.
+  v1 engine cleanup placeholders (often the parent of `volume-head`). **Do not delete them
+  manually**: they clear by themselves as adjacent snapshot chains merge (4 of 15 cleared during the
+  2026-12-19 cleanup); re-check after the next backup.
+- `auto-cleanup-when-delete-backup` is **false** on this cluster (verified 2026-12-19): deleting a
+  `backups.longhorn.io` CR removes the backup from the RustFS target but leaves its local
+  `snapshots.longhorn.io` CR behind. Delete the backup CR, then its snapshot CR separately.
+- Longhorn performs a block-reference GC when a backup is deleted: blocks still referenced by another
+  backup stay in the RustFS target, so deleting an older incremental backup does not break newer
+  backups of the same volume.
 - Replication multiplies the cost: a snapshot size from `status.size` is per replica; most volumes
   here have `numberOfReplicas: 3`. The 2026-12-19 audit found the two largest chains on 10 GiB PVCs
   (Prometheus `pvc-77fe916d…` ~58.6 GiB/rep; Elasticsearch `pvc-5a194ccc…` ~33.5 GiB/rep).
@@ -103,24 +111,33 @@ comm -23 \
 
 3. Reclaim in small batches, after approval. Prefer the Longhorn UI or the corresponding Longhorn
    CR deletion; never edit a live volume, delete a PVC, or touch `longhorn-system` workloads.
+   Verified sequence for one orphan Longhorn backup on 2026-12-19:
 
 ```bash
-# Unreferenced snapshot (belongs to no Longhorn backup or VSC):
-kubectl --context picluster-prod -n longhorn-system delete snapshots.longhorn.io <snapshot-name>
+# 1. Remove the backup from the RustFS target (blocks shared with surviving backups are kept).
+kubectl --context picluster-prod -n longhorn-system delete backups.longhorn.io <backup-name> --timeout=240s
 
-# Orphan Longhorn backup (also removes the backup from the RustFS target):
-kubectl --context picluster-prod -n longhorn-system delete backups.longhorn.io <backup-name>
+# 2. Required because auto-cleanup-when-delete-backup=false: delete its local snapshot separately.
+kubectl --context picluster-prod -n longhorn-system delete snapshots.longhorn.io <snapshot-name> --timeout=240s
 
-# Stale CSI objects left by that orphan backup (only after its Velero backup is gone):
-kubectl --context picluster-prod -n <namespace> delete volumesnapshot <vs-name>
-kubectl --context picluster-prod delete volumesnapshotcontent <vsc-name>
+# 3. Remove the stale CSI objects (only after the Velero backup is gone).
+kubectl --context picluster-prod -n <namespace> delete volumesnapshot <vs-name> --timeout=120s
+kubectl --context picluster-prod delete volumesnapshotcontent <vsc-name> --timeout=120s
+```
+
+For a snapshot that belongs to no Longhorn backup or VSC, delete only step 2:
+
+```bash
+kubectl --context picluster-prod -n longhorn-system delete snapshots.longhorn.io <snapshot-name> --timeout=180s
 ```
 
 If a stale `VolumeSnapshotContent` is stuck (`deletionTimestamp` set, finalizer
 `snapshot.storage.kubernetes.io/volumesnapshotcontent-bound-protection`), the bound
-`VolumeSnapshot` still exists: delete the `VolumeSnapshot` first, then the content. Never delete
-the Longhorn backup first if the Velero backup still exists — retire that Velero backup explicitly
-(`velero backup delete <name> --confirm`) before considering its Longhorn backups orphaned.
+`VolumeSnapshot` still exists: delete the `VolumeSnapshot` first, then the content — the
+`deletionPolicy: Retain` class does not block VSC deletion once the VolumeSnapshot is gone (verified
+2026-12-19). Never delete a Longhorn backup if its Velero backup still exists — retire that Velero
+backup explicitly (`velero backup delete <name> --confirm`) before considering its Longhorn backups
+orphaned.
 
 4. Check retention cleanup so the problem does not come back:
 
@@ -137,10 +154,15 @@ deletions.
 Verify:
 
 - `ssh node-hp-3 'df -BG /storage'` shows recovered space; `NodeFilesystemSpaceFillingUp` clears.
+  After the 2026-12-19 cleanup: hp-3 `/storage` 73 %→64 % used (48→63 GiB free); hp-1 68→64 GiB
+  used, hp-2 97→83, node5 89→75 — about 48 GiB freed cluster-wide.
 - `kubectl --context picluster-prod -n longhorn-system get volumes.longhorn.io` shows all volumes
-  `attached`/`detached` as expected with `robustness=healthy`.
+  `attached`/`detached` as expected with `robustness=healthy` (19/19 after the cleanup).
 - Longhorn pods ready; `kubectl --context picluster-prod -n longhorn-system get backuptargets.longhorn.io default`
   reports available after the 300 s poll.
+- Remaining snapshot count should be `tracked backups + surviving placeholders` only; no
+  unreferenced snapshots. (2026-12-19: 206 = 195 tracked + 11 placeholders; backups 218→211,
+  VSC/VS 14→7.)
 - Next Velero backup completes (`kubectl --context picluster-prod -n velero get backups.velero.io`).
 - Node `Ready`, `DiskPressure=False`, no new `FailedMount`/volume events.
 
@@ -159,9 +181,18 @@ free, 26.5 %; predicted to fill in 24 h). Root cause was Longhorn snapshot chain
 (Prometheus 58.6 GiB/replica, Elasticsearch 33.5 GiB/replica) plus leaked objects from expired
 Velero backups. Audit found 234 snapshot CRs: 195 tracked by live Velero backups (~288 GiB
 cluster-wide), 7 orphan Longhorn backups with 6 matching snapshot CRs (~26.6 GiB), 18 unreferenced
-snapshots (~32.3 GiB), and 15 stuck `markRemoved` placeholders (~2.5 GiB) — ~61 GiB cleanup
-candidates cluster-wide (~20.5 GiB on node-hp-3). Images were on `/` (≈16 GiB imagefs), not the
-cause. No deletion was executed during the audit.
+snapshots (~32.3 GiB), and 15 `markRemoved` placeholders (~2.5 GiB) — ~61 GiB cleanup candidates
+cluster-wide (~20.5 GiB on node-hp-3). Images were on `/` (≈16 GiB imagefs), not the cause.
+
+**Cleanup applied 12:25Z (approved):** deleted the 18 unreferenced snapshots (snapshots 234→212;
+4 placeholders cleared automatically by the adjacent merges) and the 7 orphan Longhorn backups + 6
+snapshot CRs + 7 stale `VolumeSnapshot`/`VolumeSnapshotContent` objects (snapshots 212→206, backups
+218→211, VSC/VS 14→7). `/storage` used: hp-1 68→64 GiB, hp-2 97→83, hp-3 125→109, node5 89→75
+(~48 GiB freed); node-hp-3 73→64 % used / 48→63 GiB free; the `/storage` alert cleared. 19/19
+volumes stayed `attached`/`healthy`; Longhorn backup target and Velero backups healthy. Left in
+place: 11 `markRemoved` placeholders (do not force-delete) and the 195 live-backup snapshots.
+Follow-up: retention leak (`velero-longhorn-backup-vsc` Retain; `auto-cleanup-when-delete-backup=false`)
+and `full-20261120121153` expiry at 2026-12-20 12:11Z.
 
 References:
 - `runbooks/cluster/nodes-capacity.md#runbook-cluster-016` — node root filesystem/image cache (`/`), not Longhorn
