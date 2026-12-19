@@ -1,0 +1,17 @@
+---
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: snapshot-delete
+  namespace: longhorn-system
+spec:
+  # Prune in-cluster snapshots left by Velero CSI backups (type: bak). Longhorn
+  # backups on the S3 target are independent of local snapshots and remain
+  # restorable. Runs after the 04:00 UTC Velero full backup.
+  cron: "0 6 * * *"
+  task: "snapshot-delete"
+  groups:
+    - default
+  retentionPolicy: count-based
+  retain: 1
+  concurrency: 2

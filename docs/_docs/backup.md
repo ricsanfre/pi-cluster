@@ -2,7 +2,7 @@
 title: Kubernetes Backup & Restore (Velero)
 permalink: /docs/backup/
 description: How to deploy a backup solution based on Velero in Pi Kubernetes Cluster.
-last_modified_at: "19-06-2026"
+last_modified_at: "19-12-2026"
 ---
 
 ## Backup Architecture and Design
@@ -311,6 +311,8 @@ Installation using `Helm` (Release 3):
     This `VolumeSnapshotClass` will be used by Velero to create VolumeSnapshot objects when orchestrating PV backups. The `VolumeSnapshotClass` to be used, from all the configured in the system, is the one with the label `velero.io/csi-volumesnapshot-class`.
 
     Setting a `deletionPolicy: Retain` in the `VolumeSnapshotClass` declaration will preserve the volume snapshot in the storage system for the lifetime of the Velero backup and will prevent the deletion of the volume snapshot, in the storage system, in the event of a disaster where the namespace with the VolumeSnapshot object may be lost.
+
+    The Velero class uses Longhorn `type: bak` backups. Longhorn creates an in-cluster snapshot to upload each backup and does not delete it when the backup finishes; the cluster enables `autoCleanupSnapshotWhenDeleteBackup` and a daily `snapshot-delete` `RecurringJob` (retain 1) to clean these snapshots. Longhorn backups in the S3 target are independent of local snapshots and remain restorable. See [Longhorn](/docs/longhorn/) for details.
 
     Apply manifest file
 

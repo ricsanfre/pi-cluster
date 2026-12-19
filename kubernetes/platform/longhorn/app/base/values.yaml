@@ -3,3 +3,8 @@
 # Storage path
 defaultSettings:
   defaultDataPath: "/storage"
+  # Delete the in-cluster snapshot used by a Longhorn backup when the backup is
+  # deleted. Velero CSI snapshots use type: bak, which decouples the local
+  # snapshot from the backup after upload; without this the snapshot leaks even
+  # after the Velero backup expires.
+  autoCleanupSnapshotWhenDeleteBackup: true

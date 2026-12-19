@@ -4,6 +4,7 @@ kind: Component
 resources:
   - minio-externalsecret.yaml
   - volume-snapshot-class.yaml
+  - snapshot-delete-recurringjob.yaml
 
 # patch values.yaml
 configMapGenerator:
