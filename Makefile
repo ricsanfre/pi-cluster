@@ -16,7 +16,6 @@ ANSIBLE_LOCAL_COLLECTIONS_DIR := $(HOME)/.ansible/collections
 	ansible-local-lint \
 	ansible-local-syntax-check-external-services \
 	uv-lock-check \
-	check-runner-versions \
 	check-secret-harness \
 	lint \
 	lint-ci \
@@ -81,9 +80,6 @@ ansible-local-syntax-check-external-services: ansible-local-galaxy ## Syntax-che
 
 uv-lock-check: ## Ensure uv.lock is in sync with pyproject.toml
 	cd $(ANSIBLE_DIR) && uv lock --check
-
-check-runner-versions: ## Ensure .mise.toml and the runner image match, and the image tags exist
-	python3 scripts/check-runner-versions.py
 
 check-secret-harness: ## Validate the Secret-access helper (compile + selftest)
 	python3 -m py_compile scripts/k8s-secret.py

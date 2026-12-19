@@ -13,7 +13,8 @@ Jekyll documentation site.
 ## Tooling
 
 CLI versions are pinned in [`.mise.toml`](.mise.toml) (`kubectl`, `flux2`, `velero`, `istioctl`,
-`helm`, `opentofu`, `cilium-cli`, Longhorn CLI). Run `mise install` to provision them; do not
+`helm`, `opentofu`, `cilium-cli`, Longhorn CLI). Run `mise install` on the host to provision them;
+the `ansible-runner` image installs the same `.mise.toml` with mise during the Docker build. Do not
 duplicate version numbers in documentation.
 
 All repository entry points are exposed by `make`. Run `make help` for the authoritative list.
@@ -392,7 +393,7 @@ Run the narrowest check that covers the change:
 | Ansible playbook/role | `./ansible-runner/ansible-runner.sh ansible-playbook --syntax-check <playbook>.yml` |
 | Terraform module | `tofu init -backend=false && tofu validate && tofu fmt -check` (inside runner) |
 | Flux/Kubernetes overlay | `kubectl kustomize kubernetes/platform/<svc>/app/overlays/<env>` |
-| `.mise.toml` or `ansible-runner/Dockerfile` | `make check-runner-versions` |
+| `.mise.toml` or `ansible-runner/Dockerfile` | rebuild the runner (`make ansible-runner-setup`) and verify `mise ls` / tool versions inside the container |
 | `scripts/k8s-secret.py` | `make check-secret-harness` |
 | `docs/` | `cd docs && bundle exec jekyll build` |
 | Runbooks | Catalog link resolves to the new anchor |
