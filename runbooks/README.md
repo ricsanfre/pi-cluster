@@ -37,6 +37,7 @@ If no runbook covers the situation, start from a triage runbook (`GITOPS-002`, `
 | Keycloak | [`components/keycloak.md`](components/keycloak.md) | `KEYCLOAK-001` … `KEYCLOAK-013` |
 | Vault | [`components/vault.md`](components/vault.md) | `VAULT-001` … `VAULT-006` |
 | S3 Storage (RustFS) | [`components/s3-storage.md`](components/s3-storage.md) | `MINIO-001`, `MINIO-005` (backlog: `MINIO-002` … `MINIO-004`) |
+| Longhorn | [`components/longhorn.md`](components/longhorn.md) | `LONGHORN-001` |
 | Elastic and Logging | [`components/elastic-logging.md`](components/elastic-logging.md) | `ELASTIC-001` (backlog: `ELASTIC-002` … `ELASTIC-005`) |
 | Monitoring and Tracing | [`components/observability.md`](components/observability.md) | `OBS-001`, `OBS-002`, `OBS-004`, `OBS-006` (backlog: `OBS-003`, `OBS-005`) |
 | Service Mesh and Ingress | [`components/networking-ingress.md`](components/networking-ingress.md) | `NET-004` … `NET-008` (backlog: `NET-001` … `NET-003`) |
@@ -183,6 +184,10 @@ References:
 - `MINIO-003` MinIO Backup Target Outage and Recovery
 - `MINIO-004` MinIO Bucket Policy Audit and Restore
 - [`MINIO-005` MinIO (RustFS) Upgrade and Rollback](components/s3-storage.md#runbook-minio-005)
+
+#### Longhorn
+
+- [`LONGHORN-001` Longhorn Snapshot and Backup Space Reclamation](components/longhorn.md#runbook-longhorn-001)
 
 #### Elastic and Logging
 
