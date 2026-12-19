@@ -11,7 +11,7 @@ helm = "4.3.3"
 opentofu = "1.13.11"
 
 # Herramienta via GitHub Releases
-"github:longhorn/cli" = "1.13.0"
+"github:longhorn/cli" = "1.13.1"
 
 # Versión más reciente estable
 cilium-cli = "0.20.3"
