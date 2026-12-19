@@ -3,7 +3,7 @@ terraform {
   required_providers {
     elasticstack = {
       source  = "elastic/elasticstack"
-      version = "0.17.0"
+      version = "0.18.1"
     }
     vault = {
       source  = "hashicorp/vault"
