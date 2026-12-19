@@ -19,10 +19,11 @@ The cluster has a **hybrid architecture** — three x86 nodes (16GB RAM each) an
 
 The ARM nodes carry less platform overhead so their *percentage* free is higher — even though x86 nodes have more absolute capacity. The scheduler preference for higher-percentage-free nodes, combined with a complete absence of spreading constraints, means workload pods pile onto ARM nodes until they melt, while x86 nodes sit nearly idle.
 
-The descheduler fixes this by evicting pods off **overcommitted** nodes, measured as committed
-resource requests rather than live usage, and letting the scheduler place them again. Requests, not
-usage, is the signal that matters for placement pressure — see
-[LowNodeUtilization](#lownodeutilization) for why that distinction is load-bearing here.
+The descheduler re-evaluates placement using **actual node usage** reported by metrics-server and
+evicts pods from genuinely saturated nodes, letting the scheduler place them again. kube-scheduler
+still places pods by requests; the descheduler's classification is usage-based so over-reservation
+(high requests, idle CPU — common with PVC-protected and Longhorn workloads) does not trigger
+evictions. See [LowNodeUtilization](#lownodeutilization).
 
 ## Architecture
 
@@ -56,8 +57,8 @@ usage, is the signal that matters for placement pressure — see
                          │                        │
                          │  LowNodeUtilization:   │
                          │   thresholds:   60%    │
-                         │   targetThresh: 90%    │
-                         │   (requests, not usage)│
+                         │   targetThresh: 95%    │
+                         │   (actual usage)       │
                          │                        │
                          │  RemoveDuplicates      │
                          └────────────────────────┘
@@ -66,16 +67,16 @@ usage, is the signal that matters for placement pressure — see
 ### Component relationship
 
 1. **metrics-server** scrapes kubelet metrics from every node and exposes them via the `metrics.k8s.io/v1beta1` API
-2. **descheduler** runs a balance cycle every 5 minutes and classifies each node from the pods' **requests** against allocatable (see [LowNodeUtilization](#lownodeutilization))
-3. Descheduler compares each node's committed requests against the configured thresholds to classify nodes
-4. Pods on overutilized nodes are evicted (respecting protections: system-critical, PVCs, DaemonSets)
+2. **descheduler** runs a balance cycle every 5 minutes, polls metrics-server every 5s (0.9 EWMA) and classifies each node from **actual usage** vs allocatable (see [LowNodeUtilization](#lownodeutilization))
+3. Descheduler compares each node's CPU/memory usage and pod count against the configured thresholds to classify nodes
+4. Pods on overutilized nodes are evicted (respecting protections: system-critical, PVCs, DaemonSets) and only when `nodeFit` finds another worker that can take the pod
 5. kube-scheduler reschedules evicted pods onto valid nodes
 
 ## Metrics-server configuration
 
 `metrics-server` is a cluster-wide prerequisite here (HPA CPU targets such as `fluentd`, `kubectl top`,
-dashboards). The descheduler's own classification does not read it — it is request-based, see
-[LowNodeUtilization](#lownodeutilization). The default metrics-server configuration was insufficient
+dashboards, and the descheduler's LowNodeUtilization classification since 2026-12-19 — see
+[LowNodeUtilization](#lownodeutilization)). The default metrics-server configuration was insufficient
 for this cluster:
 
 ### Problem: stale metrics on busy nodes
@@ -144,6 +145,8 @@ panic: metric-resolution should be larger than kubelet-request-timeout
 ```yaml
 deschedulerPolicyAPIVersion: descheduler/v1alpha2
 deschedulerPolicy:
+  metricsProviders:
+    - source: KubernetesMetrics   # actual usage via metrics-server; chart adds RBAC
   maxNoOfPodsToEvictPerNode: 3
   profiles:
     - name: default
@@ -167,14 +170,16 @@ deschedulerPolicy:
                 values: [kube-system, cert-manager, flux-system, longhorn-system]
         - name: LowNodeUtilization
           args:
+            metricsUtilization:
+              source: KubernetesMetrics
             thresholds:          # Node is "underutilized" below these values
-              cpu: 80
-              memory: 60
+              cpu: 60
+              memory: 70
               pods: 50
             targetThresholds:     # Node is "overutilized" above these values
-              cpu: 90
-              memory: 70
-              pods: 60
+              cpu: 95
+              memory: 85
+              pods: 70
         - name: RemoveDuplicates
       plugins:
         balance:
@@ -189,55 +194,55 @@ deschedulerPolicy:
 Identifies overutilized and underutilized nodes, then evicts pods from overutilized nodes so they can
 be rescheduled onto underutilized ones.
 
-Utilization is computed from pod **resource requests**, not from live usage: the policy sets no
-`metricsProviders`, so the descheduler defaults to the scheduler's own view of the node. This is the
-right signal for placement pressure, but it means a node can be "overutilized" while idling — on
-2026-11-21 `node-hp-1` sat at 81% of CPU requests but 38% of actual CPU.
+Utilization is computed from **actual usage** reported by metrics-server: the policy sets
+`metricsProviders: [{source: KubernetesMetrics}]` and `LowNodeUtilization.metricsUtilization.source:
+KubernetesMetrics`. The chart renders the `metrics.k8s.io` (`pods`, `nodes` get/list) RBAC rules
+automatically when that provider is present. The descheduler polls metrics-server every 5 seconds and
+applies a 0.9 EWMA per node before each cycle; pod usage for eviction accounting comes from
+`PodMetricses`.
 
 | Parameter | Value | Meaning |
 |-----------|-------|---------|
-| `thresholds.cpu` | 80% | Node below 80% CPU requests → underutilized (eviction target) |
-| `thresholds.memory` | 60% | Node below 60% memory requests → underutilized |
+| `thresholds.cpu` | 60% | Node below 60% CPU usage → underutilized (eviction target) |
+| `thresholds.memory` | 70% | Node below 70% memory usage → underutilized |
 | `thresholds.pods` | 50% | Node below 50% pod capacity → underutilized |
-| `targetThresholds.cpu` | 90% | Node above 90% CPU requests → overutilized (eviction source) |
-| `targetThresholds.memory` | 70% | Node above 70% memory requests → overutilized |
-| `targetThresholds.pods` | 60% | Node above 60% pod capacity → overutilized |
+| `targetThresholds.cpu` | 95% | Node above 95% CPU usage → overutilized (eviction source) |
+| `targetThresholds.memory` | 85% | Node above 85% memory usage → overutilized |
+| `targetThresholds.pods` | 70% | Node above 70% pod capacity → overutilized |
 
 Nodes between the two sets are "appropriately utilized" and left alone. A node is overutilized when
 **any** dimension exceeds its target and underutilized only when **every** dimension is below its
 threshold.
 
-`targetThresholds.cpu` was raised from 80% to 90% on 2026-11-21. At 80%, both x86 workers were
-permanently over target (81% and 85-87% of CPU requests) while running at 38-43% actual CPU, so every
-5-minute cycle evicted 3 pods from each of them — 195 evictions in four hours, including the
-cert-manager webhook, the CNPG operator and `tempo-ingester` — and the scheduler placed them back on
-the same nodes. Over-reservation is not pressure; do not lower the target back.
+Actual usage on this cluster (2026-12-19, 12h) is 26-41% CPU on every node and 41-64% memory, so the
+strategy stays quiet in the normal state. Targets are set high (95% CPU / 85% memory) so transient
+spikes do not trigger evictions — node-hp-3 reached 96% for a single 5m sample at 17:00Z while
+Prometheus compacted its head, and that must not kick innocent pods off the node.
 
-**2026-12-19 — the request-less eviction loop.** The descheduler was evicting the same six pods
-every 5 minutes and never moving any load. Four things combined:
+**History — why requests-based classification was replaced.**
 
-1. **Zero-request candidates win the sort.** `LowNodeUtilization` sorts removable pods by priority,
-   then QoS. The worker pods with no resource requests (BestEffort) come first, so the per-node cap
-   (`maxNoOfPodsToEvictPerNode: 3`) was always spent on them. Evicting a 0m pod removes 0m of
-   requests from the node, so the node stayed above target and the cycle repeated.
-2. **No destination check.** `nodeFit: false` let the descheduler evict pods without any worker able
-   to take them, and the recreated 0-request pods went back to the same hp nodes (no resource reason
-   to move).
-3. **The only usable target ran out of headroom.** node5 (59% CPU requests) was the only schedulable
-   underutilized node; at `thresholds.cpu: 60` it absorbed ~30m of requests and stopped being a
-   target. The three tainted control-plane nodes are always classified underutilized (the classifier
-   only skips `spec.unschedulable`, not NoSchedule taints), and once only they remained,
-   `PodToleratesTaints` skipped every eviction. Raising `thresholds` to **80/60/50** (cpu/memory/pods)
-   gives node5 ~830m of CPU-request headroom plus memory and pod-count room for the pods that move
-   onto it, enough to bring hp-1 (94%) and hp-2 (92%) below 90%.
-4. **Missing requests made the workload invisible.** The BestEffort controllers/exporters on the
-   workers were given requests in the same change so evicting them actually lowers node usage and
-   so kube-scheduler prefers node5 on rollout.
+- **2026-11-21:** `targetThresholds.cpu` was raised 80% → 90% because both x86 workers sat permanently
+  above 80% of CPU *requests* while running at 38-43% actual CPU; every 5-minute cycle evicted 3 pods
+  from each of them (195 evictions in four hours) and the scheduler put them back on the same nodes.
+- **2026-12-19 — the request-less eviction loop:** `LowNodeUtilization` was still classifying on
+  **requests**. node-hp-1 (94%) and node-hp-2 (92%) exceeded the 90% target while their real CPU was
+  ~30% (the requests are held by PVC-protected pods and Longhorn instance-managers at 480m ×2 per
+  node). The only evictable pods were the zero-request BestEffort controllers/exporters, which rank
+  first in the priority-then-QoS sort, so the 3-per-node cap was spent on pods whose eviction freed
+  0m of requests. `nodeFit: false` let pods be evicted with no viable destination; at
+  `thresholds.cpu: 60` node5 (59% requests) stopped being a target after ~30m, leaving only the
+  tainted control-plane nodes classified underutilized, after which `PodToleratesTaints` skipped
+  every eviction. The loop fed Prometheus series churn (every recreated pod/UID adds series).
+- **Resolution (this change):** classify on actual usage instead of requests, so an idle cluster
+  never looks overutilized; enable `nodeFit` with a worker-only node selector so eviction requires a
+  real destination; add `minPodAge` and exclude `longhorn-system`. No workload request changes are
+  needed — the zero-request BestEffort pods are only evicted when a node is genuinely saturated, and
+  their actual usage (a few mCPU) is what eviction subtracts.
 
 `longhorn-system` was added to `namespaceLabelSelector`: Longhorn instance-managers
 (priority 1e9, ~480m CPU request each) and the CSI controllers are otherwise evictable once the
 lower-priority candidates are exhausted. `minPodAge: 30m` prevents back-to-back cycles from
-re-evicting a recreated pod. `nodeFit` is now enabled — see below.
+re-evicting a recreated pod.
 
 #### RemoveDuplicates
 
@@ -255,7 +260,7 @@ The descheduler will **not** evict:
 | Pods with local storage (`PodsWithLocalStorage`) | Prevent data loss |
 | Mirror pods | Kubelet-managed |
 | Static pods | Kubelet-managed |
-| Pods in `kube-system`, `cert-manager`, `flux-system` | Webhook, GitOps and CNI helpers must stay up (`namespaceLabelSelector`; v1alpha2 has no `excludedNamespaces`) |
+| Pods in `kube-system`, `cert-manager`, `flux-system`, `longhorn-system` | Webhook, GitOps, CNI helpers and the storage plane must stay up (`namespaceLabelSelector`; v1alpha2 has no `excludedNamespaces`) |
 
 ### nodeFit and control-plane taints
 
@@ -270,8 +275,10 @@ the filtered node list, skipping the pod's current node. Every worker node carri
 `kubernetes.io/role=worker`, so the selector keeps hp-1/2/3 and node5 and drops the tainted
 control-plane nodes. Eviction now only happens when the pod could actually fit on another worker.
 
-`nodeFit: true` compares **requests**, so it only works once the eviction candidates declare
-requests (see the 2026-12-19 change above).
+`nodeFit` checks **requests** — the same signal kube-scheduler uses to place the pod — whereas
+`LowNodeUtilization` classifies nodes by **actual usage**. They are complementary: a node is only
+considered hot when measured usage says so, and a pod is only evicted when the scheduler's own
+request-based check finds another worker that can take it.
 
 ## Files
 
@@ -306,8 +313,9 @@ are tainted), but they are still classified as underutilized because the classif
 tainted control-plane ones, `PodToleratesTaints` skips every candidate and nothing is evicted.
 
 Do **not** set `nodeFit: false` to work around this. Check that an untainted worker (node5 or an hp
-node) actually meets every `thresholds` dimension (keeping `thresholds` at cpu/memory/pods 80/60/50
-gives node5 enough headroom), and that the `DefaultEvictor.nodeSelector` selects worker nodes.
+node) actually meets every `thresholds` dimension (cpu/memory/pods 60/70/50 — all workers normally
+qualify under real usage), that metrics-server is healthy, and that the `DefaultEvictor.nodeSelector`
+selects worker nodes.
 
 ### Descheduler doesn't detect overutilized nodes
 

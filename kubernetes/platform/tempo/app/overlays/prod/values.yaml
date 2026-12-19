@@ -215,11 +215,3 @@ overrides:
     metrics_generator:
       processors:
         - local-blocks
-
-# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
-# 0 requests; measured ~2m CPU / 2Mi).
-memcached:
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi

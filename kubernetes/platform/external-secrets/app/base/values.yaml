@@ -1,28 +1,12 @@
 # external-secrets helm values (base)
 installCRDs: true
 
-# Real placement signal for kube-scheduler and the descheduler (all three
-# controllers were BestEffort with 0 requests). Measured: main ~2m/44Mi,
-# certController ~2m/60Mi, webhook ~5m/270Mi.
-resources:
-  requests:
-    cpu: 10m
-    memory: 64Mi
-
 # Enabling Prometheus Operator integration
 webhook:
-  resources:
-    requests:
-      cpu: 10m
-      memory: 256Mi
   serviceMonitor:
     enabled: true
     interval: 1m
 certController:
-  resources:
-    requests:
-      cpu: 10m
-      memory: 64Mi
   serviceMonitor:
     enabled: true
     interval: 1m

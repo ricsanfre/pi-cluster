@@ -2,10 +2,3 @@
 # Create Grafana-operator dashboard ConfigMap
 dashboard:
   enabled: true
-
-# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
-# 0 requests; measured ~10m CPU / 30Mi).
-resources:
-  requests:
-    cpu: 10m
-    memory: 64Mi

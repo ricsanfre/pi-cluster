@@ -9,13 +9,6 @@ initContainers:
       - mountPath: /target
         name: plugins
 
-# Real placement signal for kube-scheduler and the descheduler (was BestEffort,
-# 0 requests; measured ~3m CPU / 63Mi).
-resources:
-  requests:
-    cpu: 10m
-    memory: 64Mi
-
 # Velero Configuration
 configuration:
   # Configure Minio as backup backend
