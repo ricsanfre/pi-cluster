@@ -50,6 +50,13 @@ Key facts:
 - Longhorn performs a block-reference GC when a backup is deleted: blocks still referenced by another
   backup stay in the RustFS target, so deleting an older incremental backup does not break newer
   backups of the same volume.
+- **Longhorn 1.13.1 purge-limiter bug:** when `snapshot-heavy-task-concurrent-limit` denies a purge
+  (per-node replica load), `snapshot_controller.go` returns `nil` without requeueing the snapshot
+  CR. Bulk deletions such as the daily `snapshot-delete` job can leave most volumes stuck in
+  `Deleting` with `status.error` empty and no further controller logs. The Helm values keep
+  `snapshotHeavyTaskConcurrentLimit: 20` (max replicas/node is 19 on node-hp-3) so all volumes can
+  start their purge; never trigger a global re-enqueue while the limit is still 5 (most volumes
+  will be skipped again).
 - Replication multiplies the cost: a snapshot size from `status.size` is per replica; most volumes
   here have `numberOfReplicas: 3`. The 2026-12-19 audit found the two largest chains on 10 GiB PVCs
   (Prometheus `pvc-77fe916d…` ~58.6 GiB/rep; Elasticsearch `pvc-5a194ccc…` ~33.5 GiB/rep).
@@ -156,9 +163,32 @@ deletions.
 
 Prevention in Git (PR #2193): `autoCleanupSnapshotWhenDeleteBackup: true` plus a daily
 `snapshot-delete` `RecurringJob` (`groups: [default]`, `retentionPolicy: count-based`, `retain: 1`,
-06:00 UTC). After `longhorn-app` reconciles, expect at most one local snapshot per volume (plus
+06:00 UTC), and `snapshotHeavyTaskConcurrentLimit: 20` to avoid the Longhorn 1.13.1 concurrent
+limiter skip. After `longhorn-app` reconciles, expect at most one local snapshot per volume (plus
 v1 `markRemoved` placeholders); verify the first 06:00 UTC run with `df -BG /storage` and a
 `BACKUP-001` restore drill.
+
+If a `snapshot-delete` run leaves snapshot CRs stuck in `Deleting` (no `status.error`, engine still
+lists removed snapshots, no `Starting SnapshotPurge` logs for the volume), the limiter skipped
+them. Re-enqueue **one volume at a time** so the node load stays below the limit:
+
+```bash
+# pick one deleting snapshot on the stuck volume and annotate it (harmless informer update)
+VOL=pvc-5a194ccc-f164-4746-898a-396b9a1191b4
+SN=$(kubectl --context picluster-prod -n longhorn-system get snapshots.longhorn.io \
+  -l longhornvolume="$VOL" -o jsonpath='{range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{"\n"}{end}' | head -1)
+kubectl --context picluster-prod -n longhorn-system annotate snapshots.longhorn.io "$SN" \
+  longhorn.io/purge-retry="$(date +%s)" --overwrite
+
+# wait until this volume has no deleting snapshots (allow a few minutes for large volumes)
+kubectl --context picluster-prod -n longhorn-system get snapshots.longhorn.io -l longhornvolume="$VOL" \
+  -o json | jq '[.items[] | select(.metadata.deletionTimestamp)] | length'
+```
+
+The purge starts for that volume and its engine-status change re-enqueues the rest of the
+volume's snapshots. 2026-12-20: 13 volumes cleared in seconds to ~3 min each; the 33 GiB ES volume
+took several minutes (engine purge progress 13–40 %). Do not move to the next volume until the
+current one reaches 0 deleting snapshots, and never annotate while a purge is already `in_progress`.
 
 Verify:
 
@@ -203,6 +233,15 @@ place: 11 `markRemoved` placeholders (do not force-delete) and the 195 live-back
 Follow-up: PR #2193 enables `autoCleanupSnapshotWhenDeleteBackup` and a daily `snapshot-delete`
 RecurringJob (retain 1); reconcile `longhorn-app`, then verify the first 06:00 UTC prune and a
 `BACKUP-001` restore drill. Watch `full-20261120121153` expiry at 2026-12-20 12:11Z.
+
+**2026-12-20 prune run:** Velero `full-20261220040003` Completed 04:16Z (19/19 CSI); the 06:00Z
+`snapshot-delete` run marked 130 snapshots `Deleting` across all 19 volumes but only ~9 volumes
+started `SnapshotPurge` — Longhorn 1.13.1's concurrent limiter denied the rest and returned `nil`
+without requeue (see Key facts). Disk still dropped ~132 GiB; hp-3 `/storage` 109→65 GiB used
+(38 %, 108 GiB free; alerts 0). Unstuck by annotating one deleting snapshot per stuck volume
+(one volume at a time): 13 of 14 volumes cleared in seconds–3 min; the 33 GiB ES volume was still
+purging at 09:27Z (engine progress 16–47 %). `snapshotHeavyTaskConcurrentLimit` raised to 20 so
+future simultaneous runs do not re-stick.
 
 References:
 - `runbooks/cluster/nodes-capacity.md#runbook-cluster-016` — node root filesystem/image cache (`/`), not Longhorn
