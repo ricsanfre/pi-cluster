@@ -30,13 +30,20 @@ prometheus:
     # Guard must stay below the 10Gi PVC (blocks only; WAL adds ~1.4GB).
     # Raise to 14GB when the PVC is expanded to 20Gi.
     retentionSize: 8GB
-    # Limit POD resources
+    # Limit POD resources.
+    #
+    # 2026-12-19: Prometheus was OOMKilled 3x (exit 137) at the 1800Mi limit.
+    # After the descheduler churn was fixed (PR #2194) head_series settled at
+    # ~293k (down from 994k) and series creation dropped 3,500 -> 50/min, but
+    # the steady working set stayed at 1,620-1,733 MiB (90-96% of the limit;
+    # Go heap_inuse ~1.4 GiB, RSS ~1.68 GiB). Raise the limit to 2560Mi for
+    # ~800-900 MiB headroom; request stays 1Gi (scheduling/descheduler view).
     resources:
       requests:
         cpu: 100m
         memory: 1Gi
       limits:
-        memory: 1800Mi
+        memory: 2560Mi
     # POD storage
     storageSpec:
       volumeClaimTemplate:
