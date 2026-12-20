@@ -65,9 +65,12 @@ k3s_server_config:
   disable-helm-controller: true
   # Disable kube-proxy (using cilium kube-proxy replacement)
   disable-kube-proxy: true
-  # Embedded Registry Mirror (Spegel)
-  # Requires k3s >= 1.37.4 (Spegel 0.8.3; fixes k3s #12400, #14617/#15119).
-  embedded-registry: true
+  # Embedded Registry Mirror (Spegel) disabled again: k3s #15029 still affects 1.37.4
+  # (Spegel 0.8.3). If the --server/VIP is unreachable during k3s start, the Spegel
+  # P2P bootstrap is cancelled and the image-state tracker loops forever
+  # ("provider manager closed"), leaking goroutines. Re-enable after k3s #15174 ships
+  # in a release: "Retry embedded registry bootstrap when server is unreachable".
+  embedded-registry: false
   # TLS config
   tls-san:
     - "{{ k3s_api_vip }}"  # IP to HAProxy
