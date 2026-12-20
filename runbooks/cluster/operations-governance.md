@@ -202,8 +202,10 @@ Verify:
 - Every closed item names the PR/commit or command that proves it.
 - No "firing" claim without a current `ALERTS` query.
 - The snapshot values are from this run, not copied.
-- Before proposing any change, confirm the control plane is not in a `CLUSTER-019` cascade (`slow_apply`
-  elevated or CP `MemAvailable` below ~1.2 GiB): do not reconcile or merge in that window.
+- Before proposing any change, confirm the control plane is not in a `CLUSTER-019` cascade
+  (`slow_apply` elevated, firing/pending cascade alerts, recent k3s restart/leader change, or any CP
+  `MemAvailable` below ~0.8 GiB): do not reconcile or merge in that window. The controller-leader
+  node's steady state is 0.8–1.2 GiB; >1.2 GiB on every CP is only the post-restart state.
 - Every open dependency PR appears in a batch in the backlog plan, no batch claims a merge that is not in
   the git history, and no parked or blocked PR has been folded into a batch.
 

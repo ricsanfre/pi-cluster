@@ -950,8 +950,18 @@ kubectl --context picluster-prod get --raw \
   '/api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query?query=sum%20by%20(resource%2Cverb)%20(rate(apiserver_request_total%5B2m%5D))'
 ```
 
-7. Do not merge or reconcile batches until `slow_apply` is near baseline and CP `MemAvailable` is
-   above ~1.2 GiB for a sustained period. Then resume normal work one PR per settle cycle.
+7. Do not merge or reconcile batches until the cascade signature is quiet: `slow_apply` is near
+   baseline (well under ~10/min), there are no firing or pending cascade alerts
+   (`etcdMemberCommunicationSlow`, `etcdHighCommitDurations`, `etcdMembersDown`,
+   `KubeAPIErrorBudgetBurn`, `KubeClientErrors`), and there has been no k3s restart or etcd leader
+   change in the last 15–30 minutes. Treat memory as a floor, not a per-node target: the 4 GB
+   control planes run `k3s-server` at ~1.7–2.3 GiB RSS (`GOMEMLIMIT=2400MiB`), 24 h averages are
+   ~0.9–1.4 GiB `MemAvailable` (minima ~0.6–0.7 GiB), and the node holding the
+   kube-controller-manager/kube-scheduler/cloud-controller-manager leader leases normally sits at
+   0.8–1.2 GiB. Require no CP node below ~0.8 GiB and no rapid drop (>~300 MiB in 15 min), and do not
+   wait for every node to exceed 1.2 GiB — that is only the post-restart state. Then resume normal
+   work one PR per settle cycle, and pause again if `slow_apply` rises above ~10/min, any CP drops
+   under ~0.8 GiB, or pending cascade alerts return.
 
 Verify:
 
@@ -964,9 +974,10 @@ kubectl --context picluster-prod get --raw \
 ```
 
 Healthy: 7/7 nodes `Ready`; `slow_apply` near the ~1.3/min baseline (well under 10/min); etcd 3/3
-`has_leader=1` with no leader changes over the last 15 minutes; no new k3s process start times; CP
-`MemAvailable` >1.2 GiB; all Kustomizations `True`; the residual `etcdMemberCommunicationSlow`
-alerts cleared.
+`has_leader=1` with no leader changes over the last 15 minutes; no new k3s process start times; no
+firing or pending cascade alerts; no CP node below ~0.8 GiB `MemAvailable` and no rapid decline (the
+leader-lease node may sit at 0.8–1.2 GiB; >1.2 GiB is only expected right after a restart); all
+Kustomizations `True`; the residual `etcdMemberCommunicationSlow` alerts cleared.
 
 Rollback:
 
@@ -991,5 +1002,8 @@ etcd warning-log flood added disk/CPU pressure, controller lease renewals timed 
 `status=1`. On 12-19 node4 restarted 09:24:19, node2 exited 09:29:19 (systemd restart 09:29:24) and
 node3 restarted 09:30:39; the leader moved node4→node2→node3→node2. Once all three were fresh,
 `slow_apply` fell to ~5/min and loads 1.9–3.0 within minutes. No node rebooted; no throttling; no
-data-bearing pods or the Elasticsearch pod restarted (some controllers did). Capture per-process RSS
-on recurrence — the dominant memory consumer is still unidentified.
+data-bearing pods or the Elasticsearch pod restarted (some controllers did). The dominant memory
+consumer is `k3s-server` (single Go process: apiserver + etcd + kubelet + controllers; ~1.7–2.3 GiB
+RSS, heap in use ~0.8–1.6 GiB; the node holding the controller leader leases has the largest heap).
+Capture per-process RSS on recurrence. Note: a k3s restart temporarily drops the process to ~0.2 GiB
+RSS and pushes `MemAvailable` to 1.8–2.9 GiB; that post-restart state is not the steady state.
