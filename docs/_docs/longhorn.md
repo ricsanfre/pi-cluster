@@ -688,6 +688,16 @@ metrics:
     enabled: true
 ```
 
+{{site.data.alerts.note}}
+The Longhorn chart also creates a `longhorn-manager` NetworkPolicy (`networkPolicies.enabled`
+defaults to `true`) that admits ingress only from Longhorn's own pods, so the Prometheus scrape
+from `kube-prom-stack` is dropped and the `longhorn-backend` targets fail with
+`context deadline exceeded`. The `monitoring` component adds a supplementary
+`longhorn-manager-prometheus` NetworkPolicy allowing TCP 9500 from the `kube-prom-stack`
+namespace. NetworkPolicies are additive, so this does not weaken the chart's isolation — do not
+disable `networkPolicies.enabled`.
+{{site.data.alerts.end}}
+
 #### Grafana Dashboards
 
 See [Grafana Operator - Provisioning Dashboards](/docs/grafana-operator/#provisioning-dashboards) for the general `GrafanaDashboard` onboarding patterns.

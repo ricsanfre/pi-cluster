@@ -3,6 +3,7 @@ kind: Component
 
 resources:
   - grafana-dashboard.yaml
+  - network-policy.yaml
 
 configMapGenerator:
   - name: longhorn-helm-values

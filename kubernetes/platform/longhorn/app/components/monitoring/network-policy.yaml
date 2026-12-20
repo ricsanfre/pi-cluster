@@ -1,0 +1,29 @@
+# Additional NetworkPolicy — allows Prometheus (kube-prometheus-stack) to scrape
+# Longhorn manager metrics on TCP 9500 (`longhorn-backend` Service).
+#
+# The Longhorn chart creates a `longhorn-manager` NetworkPolicy that admits
+# ingress only from Longhorn's own pods, so the kube-prom-stack scrape is
+# dropped and the `longhorn-backend` targets fail with `context deadline
+# exceeded`. NetworkPolicies are additive: traffic is allowed if ANY matching
+# policy permits it, so this opens only the metrics port without weakening the
+# chart's isolation. Do not disable `networkPolicies.enabled` in the chart.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: longhorn-manager-prometheus
+  namespace: longhorn-system
+spec:
+  podSelector:
+    matchLabels:
+      app: longhorn-manager
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-prom-stack
+      ports:
+        - protocol: TCP
+          port: 9500
