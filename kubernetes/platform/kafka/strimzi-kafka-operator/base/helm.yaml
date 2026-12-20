@@ -27,6 +27,12 @@ spec:
     remediation:
       retries: 3
   upgrade:
+    # Strimzi ships its CRDs in the chart's crds/ directory. Helm does not
+    # upgrade crds/ on upgrade and Flux's default (`Create`) only creates
+    # missing CRDs, so existing CRDs would stay behind (1.4.0 adds
+    # spec.extraMetrics and CA keySize fields). CreateReplace applies the
+    # chart CRDs on every upgrade, like the other CRD-bearing operators.
+    crds: CreateReplace
     cleanupOnFail: true
     remediation:
       strategy: rollback
