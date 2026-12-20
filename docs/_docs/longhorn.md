@@ -2,7 +2,7 @@
 title: Distributed Block Storage (Longhorn)
 permalink: /docs/longhorn/
 description: How to deploy distributed block storage solution based on Longhorn in our Pi Kubernetes Cluster.
-last_modified_at: "19-12-2026"
+last_modified_at: "20-12-2026"
 ---
 
 K3s comes with a default [Local Path Provisioner](https://rancher.com/docs/k3s/latest/en/storage/) that allows creating a PersistentVolumeClaim backed by host-based storage. This means the volume is using storage on the host where the pod is located. If the POD need to be started on a different node it won't be able to access the data.
@@ -550,6 +550,8 @@ See details about Velero installation and configuration in ["Pi Cluster - Backup
 Velero's `velero-longhorn-backup-vsc` uses `type: bak`: Longhorn creates an in-cluster snapshot, uploads it as a backup, and then decouples the snapshot from the backup. The snapshot is not needed for restore, but Longhorn does not remove it automatically after the upload.
 
 The cluster sets `autoCleanupSnapshotWhenDeleteBackup: true` in the Longhorn Helm values (`kubernetes/platform/longhorn/app/base/values.yaml`) so the snapshot is removed when a backup is deleted, and runs a daily `snapshot-delete` `RecurringJob` (`kubernetes/platform/longhorn/app/components/backup/snapshot-delete-recurringjob.yaml`) that keeps only the newest local snapshot per volume. Longhorn backups on the S3 backup target are independent of local snapshots and remain restorable.
+
+The same Helm values raise `snapshotHeavyTaskConcurrentLimit` to 20 (above the 19-replica max per node). Longhorn 1.13.1's snapshot controller returns without requeue when the per-node heavy-task limit denies a purge, leaving snapshot CRs stuck in `Deleting`; the higher limit lets the scheduled `snapshot-delete` job start purges on every volume.
 
 {{site.data.alerts.note}} The `snapshot-delete` job applies to the `default` group, so every volume without another recurring job is covered. It also removes ad-hoc local Longhorn snapshots beyond the retain count of 1; do not rely on local snapshots for long-term retention. {{site.data.alerts.end}}
 

@@ -8,3 +8,8 @@ defaultSettings:
   # snapshot from the backup after upload; without this the snapshot leaks even
   # after the Velero backup expires.
   autoCleanupSnapshotWhenDeleteBackup: true
+  # Longhorn 1.13.1 snapshot controller returns without requeue when this
+  # per-node heavy-task limit denies a snapshot purge, leaving snapshot CRs
+  # stuck in Deleting. Keep it above the maximum replicas per node (19 on
+  # node-hp-3) so scheduled snapshot-delete runs can start every volume.
+  snapshotHeavyTaskConcurrentLimit: 20
