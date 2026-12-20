@@ -385,7 +385,8 @@ healthy, but a **worker** node with an attached Longhorn volume stalls when its 
   `KEYCLOAK-008` for CNPG).
 - **Prevention:** never restart `k3s-agent`/containerd (or otherwise restart the instance-manager)
   on a node with attached Longhorn volumes — stop/detach the consumers first, per `CLUSTER-011`.
-  A k3s/containerd restart is a trigger (including the currently-mitigated embedded-registry issue).
+  A k3s/containerd restart is a trigger (the 2026-12-11 incident also involved the embedded-registry
+  path on k3s 1.37.3, which was disabled until the 1.37.4 upgrade).
   Long-term: Longhorn v2 data engine or the upstream #8382 fix.
 
 ## CLUSTER-015 Raspberry Pi Under-Voltage and Power Triage
