@@ -857,7 +857,14 @@ the `keycloak` StatefulSet, and recreating the otel pod, restored all three. The
 (Kafka entity operator/exporter, MongoDB) was already healthy and was left alone.
 
 **Upstream note.** The ordering race is in the CNI agent's post-boot reconciliation, not in this
-repository; the durable fix is upstream. Until then, this check belongs in the post-boot routine.
+repository. It is fixed upstream by istio/istio#61183 (merged 2026-11-20), backported in #62923
+(release-1.31) and #62924 (release-1.32) and shipped in Istio 1.32.1; tracking issue #60882 was
+closed 2026-12-03. The CNI agent now re-checks an enrolled pod's network namespace when its IPs
+change and re-enrols it on a mismatch. This cluster runs Istio 1.32.2, so the fix is deployed; keep
+this check in the post-boot routine until the next cold boot confirms it. Two residual cases stay
+watch-only: `AMBIENT_RECONCILE_ENROLLMENT_INTERVAL` (disabled by default) covers a same-IP netns
+replacement or an add that never reached the agent, and istio/istio#63237 (same-IP sandbox
+recreation) is still open upstream.
 
 ## CLUSTER-019 Control-Plane k3s Self-Restart Cascade
 
