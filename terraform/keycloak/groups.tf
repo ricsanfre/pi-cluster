@@ -36,4 +36,9 @@ resource "keycloak_group_roles" "group_client_roles" {
   realm_id = keycloak_realm.realm.id
   group_id = keycloak_group.groups[each.value.group_key].id
   role_ids = each.value.role_ids
+  # This resource is instantiated once per (group, client) pair. By default
+  # keycloak_group_roles is authoritative for the whole group, so multiple
+  # instances for the same group_id overwrite each other's roles. Partial
+  # mode lets each instance manage only its own client's roles.
+  exhaustive = false
 }
