@@ -96,6 +96,7 @@ Filename must match the Terraform client resource key (for example, `grafana.jso
 Notes:
 - `client_roles` keys are client resource keys.
 - Role names must exist in matching `resources/client_roles/<client>.json`.
+- Each client binding is applied with `exhaustive = false` so several clients can assign roles to the same group without overwriting one another.
 
 ---
 
