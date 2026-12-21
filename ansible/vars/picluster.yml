@@ -154,7 +154,7 @@ rustfs_url: "https://{{ rustfs_hostname }}:9091"
 # renovate: datasource=github-releases depName=rustfs/rustfs
 rustfs_server_version: 1.1.0
 # renovate: datasource=github-releases depName=rustfs/cli
-rustfs_cli_version: v0.1.38
+rustfs_cli_version: v0.1.40
 
 # RustFS data dirs
 rustfs_server_datadirs:
