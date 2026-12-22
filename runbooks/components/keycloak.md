@@ -584,14 +584,15 @@ Severity: `Maintenance`
 
 Objective: Perform controlled upgrades with rollback gates.
 
-**Operator and Keycloak server versions are coupled.** The `Keycloak` CR
-(`kubernetes/platform/keycloak/app/base/keycloak.yaml`) has **no `spec.image`**, so the operator deploys
-the Keycloak server image matching its own version. Bumping `keycloak-k8s-resources` in
-`kubernetes/platform/keycloak/operator/base/kustomization.yaml` (CRDs + operator Deployment) is
-therefore **also a Keycloak server upgrade**: after Flux applies the new manifests the operator rolls,
-then updates the Keycloak StatefulSet (`keycloak-1` then `keycloak-0`, one at a time). There is no
-separate "Keycloak app upgrade" step unless `spec.image` is pinned in the CR. Do not batch this with
-another CRD-bearing operator change; it is a brief single-replica SSO window.
+**Operator and Keycloak server versions are coupled.** Upstream `keycloak-k8s-resources` is released
+in lockstep with Keycloak: one version defines the CRDs, the operator and the Keycloak server image.
+The `Keycloak` CR (`kubernetes/platform/keycloak/app/base/keycloak.yaml`) has **no `spec.image`**, so
+the operator deploys the Keycloak server image matching its own version. Bumping
+`keycloak-k8s-resources` in `kubernetes/platform/keycloak/operator/base/kustomization.yaml`
+(CRDs + operator Deployment) is therefore **also a Keycloak server upgrade**: after Flux applies the
+new manifests the operator rolls, then updates the Keycloak StatefulSet (`keycloak-1` then `keycloak-0`,
+one at a time). There is no separate "Keycloak app upgrade" step. Do not batch this with another
+CRD-bearing operator change; it is a brief single-replica SSO window.
 
 Preconditions:
 
@@ -642,13 +643,11 @@ Rollback:
 
 1. Revert the merge commit (operator and Keycloak server roll back together) and reconcile
    `keycloak-operator`; reconcile the dependent `keycloak-config` afterward.
-2. If `spec.image` was pinned and only one component was bumped, revert the component bumps in reverse
-   order and reconcile each reverted component.
 
 References:
 
 - `kubernetes/clusters/prod/infra/keycloak-app.yaml`
-- `kubernetes/platform/keycloak/operator/base/kustomization.yaml` — `keycloak-k8s-resources` version
+- `kubernetes/platform/keycloak/operator/base/kustomization.yaml` — `keycloak-k8s-resources` version (operator + Keycloak server)
 - `kubernetes/platform/keycloak/app/base/keycloak.yaml` — Keycloak CR (no `spec.image`)
 
 ## Emergency Disable of Keycloak SSO Dependencies

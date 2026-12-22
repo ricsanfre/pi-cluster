@@ -188,14 +188,14 @@ In the previous URLs replace version `26.7.0` by the latest Keycloak version ava
 {{site.data.alerts.end}}
 
 {{site.data.alerts.important}}
-The `Keycloak` custom resource in this repository does not set `spec.image`, so the operator deploys
-the Keycloak server image matching **its own version**. Updating the `keycloak-k8s-resources` version
-in `kubernetes/platform/keycloak/operator/base/kustomization.yaml` (CRDs + operator manifests) is
-therefore **also a Keycloak server upgrade**: the operator rolls first and then updates the Keycloak
-StatefulSet (`keycloak-1` then `keycloak-0`, one at a time). Treat every operator-resources bump as a
-Keycloak upgrade window (brief single-replica SSO), verify OIDC/Grafana/`keycloak-config` afterwards,
-and follow runbook `KEYCLOAK-010`. If the operator and Keycloak server ever need to move
-independently, pin `spec.image` in the `Keycloak` CR.
+Upstream `keycloak-k8s-resources` is released in lockstep with Keycloak: the same version defines the
+CRDs, the operator and the Keycloak server image. The `Keycloak` custom resource in this repository
+does not set `spec.image`, so the operator deploys the Keycloak server image matching its own version.
+Updating the version in `kubernetes/platform/keycloak/operator/base/kustomization.yaml` is therefore
+**also a Keycloak server upgrade**: the operator rolls first and then updates the Keycloak StatefulSet
+(`keycloak-1` then `keycloak-0`, one at a time). Treat every operator-resources bump as a Keycloak
+upgrade window (brief single-replica SSO), verify OIDC/Grafana/`keycloak-config` afterwards, and
+follow runbook `KEYCLOAK-010`.
 {{site.data.alerts.end}}
 
 The Operator will watch the namespace where it is installed. You may optionally select a namespace with the `-n` option.
