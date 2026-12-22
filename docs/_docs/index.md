@@ -2,7 +2,7 @@
 title: What is this project about?
 permalink: /docs/home/
 description: The scope of this project is to create a kubernetes cluster at home using Raspberry Pis and low cost mini PCs, and to automate its deployment and configuration applying IaC (infrastructure as a code) and GitOps methodologies with tools like Ansible, Terraform and FluxCD. How to automatically deploy K3s baesed kubernetes cluster, Longhorn as distributed block storage for PODs' persistent volumes, Prometheus as monitoring solution, EFK+Loki stack as centralized log management solution, Velero and Restic as backup solution and Istio as service mesh architecture.
-last_modified_at: "21-11-2026"
+last_modified_at: "22-12-2026"
 ---
 
 
@@ -223,47 +223,47 @@ The software used and the latest version tested of each component
 
 | Type | Software | Latest Version tested | Notes |
 |-----------| ------- |-------|----|
-| OS | Ubuntu | 24.04.4 LTS | |
-| Control | Ansible | 2.21.1 | ansible-core version |
-| Control | cloud-init | 23.1.2 | version pre-integrated into Ubuntu 24.04 |
-| Kubernetes | K3S | v1.36.2+k3s1 | |
-| Kubernetes | Helm | v4.2.2 | |
-| Kubernetes | etcd | v3.6.12-k3s1 | version embedded into K3S |
-| Computing | containerd | v2.3.2-k3s2 | version embedded into K3S |
-| Networking | Kube-VIP | v1.2.0 | Helm chart version: 0.9.9 |
-| Networking | Cilium | 1.19.5 | |
-| Networking | CoreDNS | 1.13.1 | Helm chart version: 1.46.0 |
-| Networking | External-DNS | 0.21.0 | Helm chart version: 1.21.1 |
-| Metric Server | Kubernetes Metrics Server | v0.8.1 | Helm chart version: 3.13.1 |
-| Service Mesh | Istio | 1.30.2 | |
-| Service Proxy | Envoy Gateway | 1.8.2 | Replaces Ingress NGINX and OAuth2 Proxy |
-| Storage | Longhorn | 1.12.0 | |
-| TLS Certificates | Cert-Manager | v1.20.3 | |
+| OS | Ubuntu | 24.04.5 LTS | |
+| Control | Ansible | 2.22.1 | ansible-core version |
+| Control | cloud-init | 26.2 | version pre-integrated into Ubuntu 24.04 |
+| Kubernetes | K3S | v1.37.4+k3s1 | |
+| Kubernetes | Helm | v4.3.3 | |
+| Kubernetes | etcd | v3.7.4-k3s1 | version embedded into K3S |
+| Computing | containerd | v2.3.8-k3s1 | version embedded into K3S |
+| Networking | Kube-VIP | v1.2.0 | Helm chart version: 0.11.2 |
+| Networking | Cilium | 1.20.6 | |
+| Networking | CoreDNS | 1.14.7 | Helm chart version: 1.50.10 |
+| Networking | External-DNS | 0.24.0 | Helm chart version: 1.24.0 |
+| Metric Server | Kubernetes Metrics Server | v0.9.0 | Helm chart version: 3.14.0 |
+| Service Mesh | Istio | 1.32.2 | |
+| Service Proxy | Envoy Gateway | 1.10.1 | Replaces Ingress NGINX and OAuth2 Proxy |
+| Storage | Longhorn | 1.13.1 | |
+| TLS Certificates | Cert-Manager | v1.22.0 | |
 | Logging | ECK Operator | 3.6.0 | |
 | Logging | ElasticSearch | 9.6.0 | Deployed with ECK Operator |
 | Logging | Kibana | 9.6.0 | Deployed with ECK Operator |
-| Logging | Fluentbit | 5.1.3 | Helm chart version: 0.58.3 |
-| Logging | Fluentd | 1.20.1 | Helm chart version: 0.6.0 [Custom docker image](https://github.com/ricsanfre/fluentd-aggregator) from official v1.20.1 |
-| Logging | Loki | 3.6.11 | Helm chart version: 7.5.0 |
-| Monitoring | Kube Prometheus Stack | 87.10.1 | |
-| Monitoring | Prometheus Operator | v0.92.1 | Installed with Kube Prometheus Stack |
-| Monitoring | Prometheus | v3.13.0 | Installed with Kube Prometheus Stack |
-| Monitoring | AlertManager | v0.33.1 | Installed with Kube Prometheus Stack |
-| Monitoring | Prometheus Node Exporter | v1.11.1 | Installed with Kube Prometheus Stack |
-| Monitoring | Kube State Metrics | v2.19.1 | Installed with Kube Prometheus Stack |
+| Logging | Fluentbit | 5.2.2 | Helm chart version: 0.59.1 |
+| Logging | Fluentd | 1.20.1 | Helm chart version: 0.6.0 [Custom docker image](https://github.com/ricsanfre/fluentd-aggregator) from official v1.20.1 (`v1.20.1-debian-1.1-es9`) |
+| Logging | Loki | 3.6.11 | Helm chart version: 7.7.0 |
+| Monitoring | Kube Prometheus Stack | 96.9.3 | |
+| Monitoring | Prometheus Operator | v0.96.0 | Installed with Kube Prometheus Stack |
+| Monitoring | Prometheus | v3.17.0 | Installed with Kube Prometheus Stack |
+| Monitoring | AlertManager | v0.35.1 | Installed with Kube Prometheus Stack |
+| Monitoring | Prometheus Node Exporter | v1.13.1 | Installed with Kube Prometheus Stack |
+| Monitoring | Kube State Metrics | v2.21.0 | Installed with Kube Prometheus Stack |
 | Monitoring | Prometheus Elasticsearch Exporter | v1.11.0 | Helm chart version: 8.3.0 |
-| Monitoring | Grafana | 13.0.1 | Deployed with Grafana Operator. Helm chart version: 5.24.0 |
-| Tracing | Grafana Tempo | 2.9.0 | Helm chart version: 1.61.3 |
-| Backup | RustFS External (self-hosted) | 1.0.0-beta.7 | |
-| Backup | Restic | 0.19.1 | |
-| Backup | Velero | 1.18.1 | Helm chart version: 12.1.0 |
-| Secrets Management | Hashicorp Vault | 2.0.3 | |
-| Secrets Management | External Secret Operator | 2.7.0 | |
-| Identity Access Management | Keycloak | 26.6.4 | Deployed with Keycloak Operator |
-| GitOps | Flux CD | 2.9.0 | |
-| GitOps | Flux Tofu Controller | 0.16.4 | |
-| Streaming | Strimzi Kafka Operator | 1.1.0 | Kafka version: 4.3.0 |
-| Database | CloudNative-PG | 1.30.0 | PostgreSQL Operator |
+| Monitoring | Grafana | 13.0.1 | Deployed with Grafana Operator. Helm chart version: 5.26.0 |
+| Tracing | Grafana Tempo | 2.10.11 | Helm chart version: 1.64.0 |
+| Backup | RustFS External (self-hosted) | 1.1.0 | RustFS CLI v0.1.40 |
+| Backup | Restic | 0.20.0 | |
+| Backup | Velero | 1.18.2 | Helm chart version: 12.2.6 |
+| Secrets Management | Hashicorp Vault | 2.2.3 | |
+| Secrets Management | External Secret Operator | 3.0.0 | Helm chart version: 3.0.0 |
+| Identity Access Management | Keycloak | 26.8.4 | Deployed with Keycloak Operator 26.8.4 |
+| GitOps | Flux CD | 2.10.2 | Flux Operator 0.65.0 |
+| GitOps | Flux Tofu Controller | 0.17.0 | |
+| Streaming | Strimzi Kafka Operator | 1.4.0 | Kafka version: 4.3.0 |
+| Database | CloudNative-PG | 1.31.0 | PostgreSQL Operator. Helm chart version: 0.30.0 |
 | Database | MongoDB Operator | 0.13.0 | |
-| Database | Valkey Operator | 0.3.0 | |
+| Database | Valkey Operator | 0.10.0 | Helm chart version: 0.10.1 |
 {: .table .border-dark }
