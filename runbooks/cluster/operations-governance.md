@@ -97,7 +97,9 @@ Procedure:
 2. Run the layer sweep described in the `cluster-triage` skill: nodes, `kube-system`, Flux
    sources/Kustomizations, HelmReleases, workloads, storage, gateway/TLS/DNS, observability and
    external services. Record only abnormal results.
-3. Run the end-to-end checks below.
+3. Run the end-to-end checks below, including the periodic-maintenance recency check: last deliberate
+   OS patch per node for **all 7 cluster nodes and external `node1`** (`CLUSTER-017` for the cluster;
+   `node1` in its own window), pending package count, running kernel and reboot-required flag.
 4. Reconcile each open item:
    - Evidence no longer reproduces -> move it to Closed with the proof.
    - Evidence still reproduces -> update the value and timestamp.
@@ -124,9 +126,10 @@ Procedure:
    every `blocked` PR, determine the blocker (manual label, Renovate package rule, or a
    coordinated-version requirement) and record **in §10 of the rolling status file** whether it can
    be unblocked and what the current condition is. Do not merge or unblock anything here.
-7. Update the rolling status in place: snapshot, timeline, closed table, open items, watch list,
-   suggested moves and the backlog plan. There is no dated file per day; historical incident narratives
-   go under `operational-status/<cluster>/incidents/`.
+7. Update the rolling status in place: snapshot, timeline, closed table, open items (including the
+   §4.x periodic-maintenance table — last run / next due for the OS patch routine on every node,
+   cluster and `node1`), watch list, suggested moves and the backlog plan. There is no dated file per
+   day; historical incident narratives go under `operational-status/<cluster>/incidents/`.
 8. Report only the deltas since the previous handover.
 
 Commands:
@@ -189,6 +192,19 @@ kubectl $CTX get --raw "/api/v1/nodes/<node>/proxy/stats/summary"
 kubectl $CTX -n longhorn-system get volumes.longhorn.io
 kubectl $CTX get pvc -A | grep -v Bound
 
+# Periodic maintenance: OS patch recency on all 7 cluster nodes + external node1 (feeds §4.x)
+# Last deliberate apt upgrade (unattended-upgrades does NOT count), kernel, reboot flag, pending count
+for n in node1 node2 node3 node4 node5 node-hp-1 node-hp-2 node-hp-3; do
+  echo "== $n"
+  ssh -o BatchMode=yes "$n" '
+    ( for f in /var/log/apt/history.log*; do zcat -f "$f" 2>/dev/null; done ) \
+      | grep -E "^(Start-Date|Commandline):" | paste - - | sort \
+      | grep -v unattended-upgrade | grep -E "upgrade" | tail -1
+    uname -r
+    test -e /var/run/reboot-required && echo "reboot-required=yes" || echo "reboot-required=no"
+    apt-get -s -qq upgrade 2>/dev/null | grep -c "^Inst "'
+done
+
 # Status file
 cat operational-status/prod/cluster-status.md
 
@@ -208,6 +224,9 @@ Verify:
   node's steady state is 0.8–1.2 GiB; >1.2 GiB on every CP is only the post-restart state.
 - Every open dependency PR appears in a batch in the backlog plan, no batch claims a merge that is not in
   the git history, and no parked or blocked PR has been folded into a batch.
+- The §4.x periodic-maintenance table records a current OS patch last-run date and next-due date for
+  **every** node scope (cluster rolling patch and `node1`), measured from the host apt history this run
+  — not carried forward from the previous file.
 
 Rollback:
 1. The handover is untracked; restore the previous copy from editor history or a backup.
@@ -218,6 +237,6 @@ References:
 - `.opencode/skills/cluster-triage/SKILL.md` - sweep order and healthy signals.
 - `.opencode/skills/cluster-healthcheck/SKILL.md` - agent orchestration of this runbook.
 - `runbooks/components/observability.md` - `OBS-001`, `OBS-004`.
-- `runbooks/cluster/nodes-capacity.md` - `CLUSTER-014`, `CLUSTER-019`.
+- `runbooks/cluster/nodes-capacity.md` - `CLUSTER-014`, `CLUSTER-017`, `CLUSTER-019`.
 - `operational-status/README.md` - layout and rules for the rolling status files.
 - `operational-status/<cluster>/cluster-status.md` - current state and work queue.
