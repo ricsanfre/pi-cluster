@@ -584,32 +584,72 @@ Severity: `Maintenance`
 
 Objective: Perform controlled upgrades with rollback gates.
 
+**Operator and Keycloak server versions are coupled.** The `Keycloak` CR
+(`kubernetes/platform/keycloak/app/base/keycloak.yaml`) has **no `spec.image`**, so the operator deploys
+the Keycloak server image matching its own version. Bumping `keycloak-k8s-resources` in
+`kubernetes/platform/keycloak/operator/base/kustomization.yaml` (CRDs + operator Deployment) is
+therefore **also a Keycloak server upgrade**: after Flux applies the new manifests the operator rolls,
+then updates the Keycloak StatefulSet (`keycloak-1` then `keycloak-0`, one at a time). There is no
+separate "Keycloak app upgrade" step unless `spec.image` is pinned in the CR. Do not batch this with
+another CRD-bearing operator change; it is a brief single-replica SSO window.
+
 Preconditions:
 
-- Backup verified.
-- Compatibility matrix reviewed.
+- Backup verified (`KEYCLOAK-003` / CNPG backup recent).
+- Compatibility matrix reviewed (Keycloak release notes, CNPG PostgreSQL version supported).
 
 Procedure:
 
-1. Backup validation.
+1. Backup validation and record the current versions:
+
+   ```bash
+   kubectl --context picluster-prod -n keycloak get deploy keycloak-operator \
+     -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+   kubectl --context picluster-prod -n keycloak get statefulset keycloak \
+     -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+   ```
+
 2. Database/operator compatibility check.
-3. Keycloak operator upgrade.
-4. Keycloak app upgrade.
-5. `keycloak-config` reconcile validation.
+
+3. Merge the `keycloak-k8s-resources` bump PR, then reconcile the source and `keycloak-operator`:
+
+   ```bash
+   flux reconcile source git flux-system -n flux-system --context picluster-prod
+   flux reconcile kustomization keycloak-operator -n flux-system --context picluster-prod
+   ```
+
+4. Watch the rollout. The operator pod rolls first, then the Keycloak StatefulSet updates
+   `keycloak-1` and `keycloak-0` one at a time:
+
+   ```bash
+   kubectl --context picluster-prod -n keycloak get pods -w
+   kubectl --context picluster-prod -n keycloak get keycloak keycloak \
+     -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+   ```
+
+5. Validate `keycloak-config` and the dependent apps.
 
 Verify:
 
-- Proceed only when previous layer is `Ready=True`.
-- Record revision before each stage.
+- Operator Deployment image and Keycloak StatefulSet image show the new version.
+- `keycloak-0`, `keycloak-1` and `keycloak-operator` `1/1 Running`; Keycloak CR `Ready=True`,
+  `HasErrors=False`, `RollingUpdate=False`; `postgres-keycloak` 2/2 healthy.
+- Flux `keycloak-app`, `keycloak-config`, `keycloak-database` `True`; OIDC discovery returns 200 and
+  the Grafana login renders the Keycloak form (`302` + `kc-form-login`).
+- Proceed only when the previous layer is `Ready=True`. Record the revision before each stage.
 
 Rollback:
 
-1. Revert component version bumps in reverse order.
-2. Reconcile each reverted component.
+1. Revert the merge commit (operator and Keycloak server roll back together) and reconcile
+   `keycloak-operator`; reconcile the dependent `keycloak-config` afterward.
+2. If `spec.image` was pinned and only one component was bumped, revert the component bumps in reverse
+   order and reconcile each reverted component.
 
 References:
 
 - `kubernetes/clusters/prod/infra/keycloak-app.yaml`
+- `kubernetes/platform/keycloak/operator/base/kustomization.yaml` — `keycloak-k8s-resources` version
+- `kubernetes/platform/keycloak/app/base/keycloak.yaml` — Keycloak CR (no `spec.image`)
 
 ## Emergency Disable of Keycloak SSO Dependencies
 
