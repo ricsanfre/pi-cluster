@@ -12,6 +12,9 @@
 #   - any_errors_fatal: true      -> stop on the first failure, never continue to the next node
 #   - pre-flight (all nodes Ready)-> refuse to start from a degraded cluster
 #   - cp pre-check (peers Ready)  -> refuse to reboot a control-plane node without a live quorum
+#   - headroom gate after drain   -> refuse to reboot (or move to the next node) unless every
+#                                    node is Ready, no pod is Pending, and the other workers are
+#                                    below the CPU/memory thresholds (tasks/os_patch_headroom_check.yml)
 #   - apt upgrade: safe           -> no package removals on a live system
 #   - drain only on reboot        -> k3s bundles kubelet/containerd, so a reboot-free
 #                                    apt upgrade cannot disrupt the pod runtime; the node
@@ -59,6 +62,9 @@
     kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
     os_patch_reboot_timeout: 900
     os_patch_apt_upgrade: safe
+    os_patch_headroom_cpu_percent: 90
+    os_patch_headroom_memory_percent: 85
+    os_patch_headroom_timeout: 600
   tasks:
     - name: Patch worker {{ inventory_hostname }}
       ansible.builtin.include_tasks:
@@ -74,6 +80,9 @@
     kubeconfig: "{{ lookup('env', 'HOME') }}/.kube/config"
     os_patch_reboot_timeout: 900
     os_patch_apt_upgrade: safe
+    os_patch_headroom_cpu_percent: 90
+    os_patch_headroom_memory_percent: 85
+    os_patch_headroom_timeout: 600
     cp_peers: "{{ groups['k3s_master'] | difference([inventory_hostname]) }}"
   tasks:
     - name: Read the Ready condition of every other control-plane member

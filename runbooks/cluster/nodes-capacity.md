@@ -686,6 +686,16 @@ Procedure:
    - `apt` refresh + `apt upgrade` (**no removals**);
    - drain **only if** `/var/run/reboot-required` exists, then reboot; k3s bundles kubelet and
      containerd, so a reboot-free apt upgrade cannot disrupt the pod runtime and the pods stay in place;
+   - **headroom gate** after the drain (before rebooting) and again after the node returns and is
+     uncordoned (before the next node): `tasks/os_patch_headroom_check.yml` waits for the rescheduled
+     pods to start (60 s settle, then polls up to 10 min) and fails the run unless every node is
+     `Ready`, no pod is `Pending`, and every worker other than the one being patched is below
+     **90 % CPU / 85 % memory** (`kubectl top nodes`, actual usage). This exists because on
+     2026-12-22 the drained x86 workloads (Elasticsearch, a Kafka broker, a CNPG instance) all
+     landed on `node5` — a 4-core Pi already running the Longhorn instance-manager — pinning it at
+     98 % CPU while the rollout continued. The node is left drained and cordoned, not rebooted, and
+     the next node is untouched. Thresholds are the `os_patch_headroom_*` play vars in
+     `os_patch_cluster.yml`; raise them only deliberately;
    - `kubectl wait --for=condition=Ready` then uncordon before the next node;
    - prune old kernels: keep the running kernel and its predecessor, purge the rest
      (`ansible/tasks/prune_old_kernels.yml`, flavour-aware, never the running one). Ubuntu leaves
@@ -710,6 +720,8 @@ Verify (per node, and again at the end):
 - `flux get kustomizations -A` returns to all `True`; 0 firing alerts.
 - After a reboot, `uname -r` on the node matches the newly installed kernel.
 - Longhorn 19/19 volumes `attached`/`healthy`.
+- The headroom gate passed after every drained node: no `Pending` pods, workers under 90 % CPU /
+  85 % memory (`kubectl top nodes` and `kubectl get pods -A --field-selector=status.phase=Pending`).
 - Rolling status §4.x periodic-maintenance table updated with the run date and per-node result.
 
 Rollback:
@@ -719,9 +731,14 @@ Rollback:
 2. If a node does not return `Ready`, the run aborts and does not touch the next node. The node is
    left cordoned; uncordon it after fixing the cause. Follow `CLUSTER-014` before resuming; do not
    restart a healthy control-plane member to "unstick" it.
+3. If the **headroom gate** aborts: the node is drained but not rebooted and left cordoned, and the
+   next node is untouched. Do not raise the thresholds to get past it — let the cluster load settle
+   or move load off the saturated node, then `kubectl uncordon <node>` (restores scheduling) and
+   re-run the rollout when `kubectl top nodes` shows the workers under the thresholds again.
 
 References:
 - `ansible/os_patch_cluster.yml` — the rolling playbook; `ansible/tasks/os_patch_node.yml` — per-node steps.
+- `ansible/tasks/os_patch_headroom_check.yml` — post-drain / post-reboot headroom gate.
 - `ansible/update.yml` — provisioning-only updater (refuses on a live cluster).
 - `CLUSTER-011` — cordon/drain procedure reused here.
 - `VAULT-006`, `MINIO-005` — the node1 external-services maintenance window.

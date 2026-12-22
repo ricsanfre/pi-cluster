@@ -462,8 +462,12 @@ nodes **one at a time**:
 - it refuses to start if any node is `NotReady`;
 - before rebooting a control-plane node it checks the other two members are `Ready`, so etcd never
   loses quorum (`serial: 1` keeps it at 2/3 during each reboot);
-- each node is cordoned and drained before the upgrade and uncordoned after it returns `Ready`;
-- packages are upgraded with `apt upgrade` (no removals);
+- each node is cordoned, packages are upgraded with `apt upgrade` (no removals), and the node is
+  drained only when the upgrade needs a restart; it is uncordoned after returning `Ready`;
+- after draining a node — and again after it returns — a headroom gate checks the other workers can
+  absorb the rescheduled load (every node `Ready`, no pod `Pending`, workers below 90 % CPU / 85 %
+  memory from `kubectl top nodes`); the run aborts before restarting or moving to the next node if
+  not;
 - the run stops on the first failure instead of moving to the next node.
 
 `node1` (Vault, RustFS, DNS) is intentionally excluded — a reboot re-seals Vault, so it has its own
