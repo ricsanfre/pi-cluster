@@ -586,8 +586,8 @@ Objective: Perform controlled upgrades with rollback gates.
 
 **Operator and Keycloak server versions are coupled.** Upstream `keycloak-k8s-resources` is released
 in lockstep with Keycloak: one version defines the CRDs, the operator and the Keycloak server image.
-The `Keycloak` CR (`kubernetes/platform/keycloak/app/base/keycloak.yaml`) has **no `spec.image`**, so
-the operator deploys the Keycloak server image matching its own version. Bumping
+The `Keycloak` CR (`kubernetes/platform/keycloak/app/base/keycloak.yaml`) **does not pin a custom
+Keycloak image**, so the operator deploys the Keycloak server image matching its own version. Bumping
 `keycloak-k8s-resources` in `kubernetes/platform/keycloak/operator/base/kustomization.yaml`
 (CRDs + operator Deployment) is therefore **also a Keycloak server upgrade**: after Flux applies the
 new manifests the operator rolls, then updates the Keycloak StatefulSet (`keycloak-1` then `keycloak-0`,
@@ -648,7 +648,7 @@ References:
 
 - `kubernetes/clusters/prod/infra/keycloak-app.yaml`
 - `kubernetes/platform/keycloak/operator/base/kustomization.yaml` — `keycloak-k8s-resources` version (operator + Keycloak server)
-- `kubernetes/platform/keycloak/app/base/keycloak.yaml` — Keycloak CR (no `spec.image`)
+- `kubernetes/platform/keycloak/app/base/keycloak.yaml` — Keycloak CR (no custom image pinned)
 
 ## Emergency Disable of Keycloak SSO Dependencies
 
