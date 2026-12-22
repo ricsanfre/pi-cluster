@@ -664,7 +664,8 @@ Preconditions:
   Velero 04:00).
 - The Ansible runner has `kubectl` and the prod kubeconfig (`~/.kube/config` inside the runner).
 - `node1` (Vault/RustFS/DNS) is **out of scope** — a reboot re-seals Vault; use `VAULT-006`/`MINIO-005`
-  in its own window.
+  in its own window. Its OS patch date is still tracked alongside the cluster nodes in the rolling
+  status (`operational-status/prod/cluster-status.md` §4.x periodic maintenance).
 
 Procedure:
 
@@ -699,11 +700,17 @@ Procedure:
    The guard in `update.yml` refuses it when a k3s service is active (override only with
    `make os-upgrade FORCE=1`).
 
+4. Record the run in the rolling status (`operational-status/prod/cluster-status.md` §4.x periodic
+   maintenance) — for every node patched: date, kernel before/after, pending package count. The next
+   `OPS-003` healthcheck re-measures the dates from the host apt history
+   (`/var/log/apt/history.log*`, last non-`unattended-upgrade` `apt-get … upgrade`).
+
 Verify (per node, and again at the end):
 - Node `Ready`; `kubectl get nodes` shows 3/3 control-plane members.
 - `flux get kustomizations -A` returns to all `True`; 0 firing alerts.
 - After a reboot, `uname -r` on the node matches the newly installed kernel.
 - Longhorn 19/19 volumes `attached`/`healthy`.
+- Rolling status §4.x periodic-maintenance table updated with the run date and per-node result.
 
 Rollback:
 1. Package upgrades are not atomically reversible. apt keeps the previous kernel, so a node that fails
@@ -718,6 +725,7 @@ References:
 - `ansible/update.yml` — provisioning-only updater (refuses on a live cluster).
 - `CLUSTER-011` — cordon/drain procedure reused here.
 - `VAULT-006`, `MINIO-005` — the node1 external-services maintenance window.
+- `OPS-003` — tracks the OS patch last-run/next-due date for every node in the rolling status §4.x.
 
 ## CLUSTER-018 Post-Boot Ambient Enrolment and Pod Health
 

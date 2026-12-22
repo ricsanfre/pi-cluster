@@ -17,6 +17,7 @@ between sections is how a handover records progress.
 | **2. Timeline** | What happened between handovers | **Append only**, never rewrite. Anything longer than a table row moves to `incidents/`. Include the boot time and any restart cause, not just the symptom. |
 | **3. Closed** | Items that were broken and now are not | **Do not re-test the diagnosis.** A recurrence is a *new* open item that links back here. Every row names the PR/commit/command and the live proof. |
 | **4. Open** | Known-unhealthy, each with a reproducible proof | **Re-run the proof every sweep** and update the value: still true → keep it, gone → §3, worse → re-prioritise. Keep existing IDs stable (cross-reads depend on them); add new items at the end. |
+| **4.x Periodic maintenance** | Recurring routines with a cadence (e.g. OS patch on every node, cluster + external `node1`) | **Refresh every sweep from the host evidence** — last run date per scope, pending-package count and kernel from the hosts; compute **next due** from the cadence. A routine whose last run is unknown is a finding, not a blank cell. |
 | **4.x Housekeeping** | Known, decision pending, nothing broken | Actionable whenever someone has a window. |
 | **4.x Watch** | Known, not actionable until it moves | Carries a trigger ("if it fires again", "on the next boot"), no owner until then. |
 | **5. Verified healthy this sweep** | Checks that passed **this run** | **Re-check every sweep** — this is the end-to-end checklist, *not* an exemption list. If it still passes, don't re-open it as a finding or re-derive the conclusion. If it fails, it moves to §4. |
@@ -72,6 +73,17 @@ later sweep, and **§3 is not "re-checked"** — it is history, reopened only by
 
 <Symptoms, evidence, next step. Include the command that proves it and the value from this run.>
 
+### 4.x Periodic maintenance — recurring routines (last run / next due)
+
+| Routine | Scope | Runbook | Last run | Next due | Evidence / how to measure |
+| --- | --- | --- | --- | --- | --- |
+| OS patch — rolling cluster | <7 cluster nodes: `k3s_master` + `k3s_worker`> | `CLUSTER-017` (`make os-patch-cluster`) | <YYYY-MM-DD> | <last run + cadence> | last non-`unattended-upgrade` `apt-get … upgrade` in `/var/log/apt/history.log*` on every node; `apt-get -s -qq upgrade \| grep -c '^Inst '` per node; running kernel; `/var/run/reboot-required` |
+| OS patch — external `node1` | `node1` (Vault/RustFS/DNS) | own window (`VAULT-006` / `MINIO-005`), not in `os_patch_cluster.yml` | <YYYY-MM-DD> | <last run + cadence> | same apt history + pending count on `node1` |
+
+*Cadence: state it (e.g. monthly) so **next due** is a date, not a feeling. `unattended-upgrades` installs
+security updates on its own — do not count it as the periodic OS patch; measure the deliberate rolling
+`apt upgrade` transaction.*
+
 ### 4.x Housekeeping (P3)
 
 | Item | State |
@@ -99,6 +111,19 @@ later sweep, and **§3 is not "re-checked"** — it is history, reopened only by
 ```bash
 # <description>
 <command>
+
+# OS patch recency — last deliberate apt upgrade, kernel, pending packages, reboot flag
+# (all 7 cluster nodes + external node1; feeds the §4.x periodic-maintenance table)
+for n in node1 node2 node3 node4 node5 node-hp-1 node-hp-2 node-hp-3; do
+  echo "== $n"
+  ssh -o BatchMode=yes "$n" '
+    ( for f in /var/log/apt/history.log*; do zcat -f "$f" 2>/dev/null; done ) \
+      | grep -E "^(Start-Date|Commandline):" | paste - - | sort \
+      | grep -v unattended-upgrade | grep -E "upgrade" | tail -1
+    uname -r
+    test -e /var/run/reboot-required && echo "reboot-required=yes" || echo "reboot-required=no"
+    apt-get -s -qq upgrade 2>/dev/null | grep -c "^Inst "'
+done
 ```
 
 ---
@@ -118,7 +143,9 @@ later sweep, and **§3 is not "re-checked"** — it is history, reopened only by
 ## 9. Suggested first moves
 
 1. Run `OPS-003` / the `cluster-healthcheck` skill to refresh this file.
-2. <next action>
+2. Check §4.x periodic maintenance: if the OS patch is due (cluster rolling patch `CLUSTER-017`, and
+   `node1` in its own window), schedule/execute it and record the run date per scope.
+3. <next action>
 
 ---
 

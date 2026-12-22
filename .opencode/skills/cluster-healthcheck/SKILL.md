@@ -29,7 +29,11 @@ commands are `OPS-003`; this skill is the agent orchestration.
    - traces: Tempo ingester restarts and the `lastState.terminated.reason` (OOM vs liveness);
    - SSO: Keycloak OIDC discovery and the Grafana login form for `client_id=grafana`;
    - data services: CNPG, MongoDB, Valkey, Kafka;
-   - storage/gateway/TLS/DNS: PVCs, Longhorn volumes, certificates, ExternalSecrets.
+   - storage/gateway/TLS/DNS: PVCs, Longhorn volumes, certificates, ExternalSecrets;
+   - periodic maintenance: OS patch recency for **all 7 cluster nodes and external `node1`** — last
+     deliberate apt upgrade (not `unattended-upgrades`), running kernel, pending package count and
+     the reboot-required flag from the host apt history; refresh the §4.x periodic-maintenance table
+     in the status file (last run / next due per scope, `CLUSTER-017`).
 4. **Assess the open dependency PRs every run (mandatory).** `gh pr list --state open --json
    number,title,labels,files`. Classify each PR by the **runtime surface it changes**, never by its
    title or Renovate label. Read the file paths; for `ansible/vars/picluster.yml` map the bumped
@@ -65,9 +69,10 @@ commands are `OPS-003`; this skill is the agent orchestration.
    - unchanged -> update the value and timestamp;
    - worse -> reprioritise and add the next step.
    Add new findings as open items with evidence and a proposed next step.
-6. **Update the rolling status.** Snapshot, timeline, closed table, open items, watch list, gotchas,
-   suggested first moves and the backlog plan. Update it in place; there is no dated file per day.
-   Historical incident narratives go under `operational-status/<cluster>/incidents/`.
+6. **Update the rolling status.** Snapshot, timeline, closed table, open items (including the §4.x
+   periodic-maintenance table: last run / next due for the OS patch routine on every node), watch
+   list, gotchas, suggested first moves and the backlog plan. Update it in place; there is no dated
+   file per day. Historical incident narratives go under `operational-status/<cluster>/incidents/`.
 7. **Report the delta** — what changed since the previous handover, not the whole document.
 
 ## Rules
@@ -81,4 +86,7 @@ commands are `OPS-003`; this skill is the agent orchestration.
   it belongs to, and why; merging is a separate, explicitly requested action.
 - A run that only reports "N PRs pending" is **incomplete**: the per-PR runtime-surface classification
   and the blocked-PR assessment (step 4) are required on every run.
+- A run that omits the §4.x periodic-maintenance check is **incomplete**: measure the OS patch last-run
+  date on every node scope (cluster nodes + external `node1`) and refresh last run / next due. Do not
+  count `unattended-upgrades` as the periodic patch.
 - If the procedure changes, update `OPS-003` and this skill together.
