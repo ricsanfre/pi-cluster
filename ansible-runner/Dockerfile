@@ -1,7 +1,7 @@
 # All CLI tools come from the repository `.mise.toml` (single source of truth
 # shared with the host) and are installed with mise. mise itself is pinned here;
 # refresh this tag when upgrading the runner image.
-FROM jdxcode/mise:2026.7.7 AS mise
+FROM jdxcode/mise:2026.12.15 AS mise
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
