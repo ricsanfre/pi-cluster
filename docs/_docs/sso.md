@@ -2,7 +2,7 @@
 title: Identity Access Management with Keycloak
 permalink: /docs/sso/
 description: How to configure Identity Access Management (IAM) based on Keycloak for our Pi Kubernetes cluster. IAM provides centralized authentication and Single-Sign On (SSO) capabilities for the applications running in the cluster. Keycloak is an open-source Identity Access Management solution, providing centralized authentication and authorization services based on standard protocols and provides support for OpenID Connect, OAuth 2.0, and SAML.
-last_modified_at: "08-12-2026"
+last_modified_at: "22-12-2026"
 ---
 
 Centralized authentication and Single-Sign On can be implemented using [Keycloak](https://www.keycloak.org/).
@@ -185,6 +185,18 @@ In the previous URLs replace version `26.7.0` by the latest Keycloak version ava
 
 **Important:** Starting from Keycloak 26.7.0, four CRDs are required: `keycloaks`, `keycloakrealmimports`, `keycloaksamlclients`, and `keycloakoidcclients`. Earlier versions only needed the first two.
 
+{{site.data.alerts.end}}
+
+{{site.data.alerts.important}}
+Upstream `keycloak-k8s-resources` is released in lockstep with Keycloak: the same version defines the
+CRDs, the operator and the Keycloak server image. The `Keycloak` custom resource in this repository
+does not pin a custom Keycloak image, so the operator deploys the Keycloak server image matching its
+own version.
+Updating the version in `kubernetes/platform/keycloak/operator/base/kustomization.yaml` is therefore
+**also a Keycloak server upgrade**: the operator rolls first and then updates the Keycloak StatefulSet
+(`keycloak-1` then `keycloak-0`, one at a time). Treat every operator-resources bump as a Keycloak
+upgrade window (brief single-replica SSO), verify OIDC/Grafana/`keycloak-config` afterwards, and
+follow runbook `KEYCLOAK-010`.
 {{site.data.alerts.end}}
 
 The Operator will watch the namespace where it is installed. You may optionally select a namespace with the `-n` option.
