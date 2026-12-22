@@ -1,0 +1,97 @@
+---
+# Post-drain / post-reboot headroom gate for the rolling OS patch.
+#
+# Draining a node pushes its pods onto the other workers. On 2026-12-22 the
+# x86 workers were drained one after another and Elasticsearch, a Kafka broker
+# and a CNPG instance all landed on node5 (a 4-core Pi that already hosted the
+# Longhorn instance-manager), pinning it at 98 % CPU and starving probes and
+# image pulls. The patch kept going to the next node anyway.
+#
+# This gate polls until the rest of the cluster can carry the load:
+#   - every node is Ready;
+#   - no pod is left Pending (the drained pods have been scheduled and started);
+#   - every worker other than the one being patched is below the CPU and memory
+#     thresholds from `kubectl top nodes` (actual usage, not requests — the
+#     requests are dominated by PVC-protected pods and misreport the load).
+# If it is still not satisfied after the timeout, the task fails and
+# `any_errors_fatal` stops the rollout before the reboot / before the next node.
+#
+# Expects from the calling play:
+#   inventory_hostname                 - the node being patched (excluded from the checks)
+#   kubeconfig                         - prod kubeconfig path for kubectl on localhost
+#   os_patch_headroom_cpu_percent      - worker CPU % ceiling       (default 90)
+#   os_patch_headroom_memory_percent   - worker memory % ceiling    (default 85)
+#   os_patch_headroom_timeout          - seconds to wait            (default 600)
+#   os_patch_headroom_settle           - fixed wait before polling  (default 60)
+
+- name: Wait {{ os_patch_headroom_settle | default(60) }}s for the rescheduled pods to start
+  ansible.builtin.pause:
+    seconds: "{{ os_patch_headroom_settle | default(60) }}"
+  when: (os_patch_headroom_settle | default(60)) | int > 0
+
+- name: Require every node Ready, no Pending pods, and worker headroom after draining {{ inventory_hostname }}
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -o pipefail
+      target="{{ inventory_hostname }}"
+      cpu_limit={{ os_patch_headroom_cpu_percent | default(90) }}
+      mem_limit={{ os_patch_headroom_memory_percent | default(85) }}
+      timeout={{ os_patch_headroom_timeout | default(600) }}
+      deadline=$(( $(date +%s) + timeout ))
+
+      while true; do
+        bad=""
+
+        if ! nodes=$(kubectl get nodes --no-headers 2>&1); then
+          bad="$bad nodes-api-error;"
+        else
+          notready=$(printf '%s\n' "$nodes" | awk '$2 != "Ready" {print $1}' | tr '\n' ',')
+          [ -n "$notready" ] && bad="$bad not-ready=${notready%,}"
+        fi
+
+        pending=$(kubectl get pods -A --no-headers --field-selector=status.phase=Pending 2>/dev/null \
+          | awk '{print $1"/"$2}' | tr '\n' ',')
+        [ -n "$pending" ] && bad="$bad pending=${pending%,}"
+
+        if ! top=$(kubectl top nodes --no-headers 2>&1); then
+          bad="$bad metrics-error;"
+        else
+          # Only workers receive evicted workloads; skip the node being patched.
+          workers=$(kubectl get nodes -l kubernetes.io/role=worker --no-headers 2>/dev/null | awk '{print $1}')
+          if [ -z "$workers" ]; then
+            bad="$bad no-worker-nodes-matched;"
+          fi
+          for w in $workers; do
+            [ "$w" = "$target" ] && continue
+            line=$(printf '%s\n' "$top" | awk -v n="$w" '$1 == n')
+            if [ -z "$line" ]; then
+              bad="$bad ${w}:no-metrics"
+              continue
+            fi
+            cpu=$(printf '%s\n' "$line" | awk '{gsub("%","",$3); print $3}')
+            mem=$(printf '%s\n' "$line" | awk '{gsub("%","",$5); print $5}')
+            if [ "$cpu" -ge "$cpu_limit" ] || [ "$mem" -ge "$mem_limit" ]; then
+              bad="$bad ${w}(cpu=${cpu}%,mem=${mem}%)"
+            fi
+          done
+        fi
+
+        if [ -z "$bad" ]; then
+          echo "headroom OK: all nodes Ready, no Pending pods, workers below ${cpu_limit}% CPU / ${mem_limit}% memory"
+          exit 0
+        fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          echo "HEADROOM CHECK FAILED after ${timeout}s (patched node: $target):$bad"
+          echo "Aborting the rollout. Restore capacity or uncordon $target (kubectl uncordon $target) before retrying."
+          exit 1
+        fi
+        echo "waiting for headroom:$bad"
+        sleep 10
+      done
+  delegate_to: localhost
+  become: false
+  environment:
+    KUBECONFIG: "{{ kubeconfig }}"
+  register: os_patch_headroom
+  changed_when: false

@@ -74,6 +74,15 @@
   changed_when: true
   when: os_patch_reboot_required.stat.exists
 
+# Do not reboot (or move on to the next node) when the workers that received the
+# drained pods cannot carry them: fail the run while the node is still up.
+- name: Verify the other nodes can absorb the drained load before rebooting {{ inventory_hostname }}
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/tasks/os_patch_headroom_check.yml"
+  vars:
+    os_patch_headroom_settle: 60
+  when: os_patch_reboot_required.stat.exists
+
 - name: Reboot {{ inventory_hostname }} if required
   ansible.builtin.reboot:
     reboot_timeout: "{{ os_patch_reboot_timeout }}"
@@ -110,3 +119,13 @@
 - name: Prune old kernels on {{ inventory_hostname }}
   ansible.builtin.include_tasks:
     file: "{{ playbook_dir }}/tasks/prune_old_kernels.yml"
+
+# Re-check once the node has returned and been uncordoned: the evicted pods may
+# still have been starting during the reboot, so this is the last gate before
+# the next node in the rollout is drained.
+- name: Re-check cluster headroom after {{ inventory_hostname }} returned, before the next node
+  ansible.builtin.include_tasks:
+    file: "{{ playbook_dir }}/tasks/os_patch_headroom_check.yml"
+  vars:
+    os_patch_headroom_settle: 0
+  when: os_patch_reboot_required.stat.exists
