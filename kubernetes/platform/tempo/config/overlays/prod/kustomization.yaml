@@ -4,3 +4,4 @@ namespace: kafka
 
 resources:
   - ../../base
+  - rbac.yaml

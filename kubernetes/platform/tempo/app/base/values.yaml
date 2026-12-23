@@ -46,10 +46,10 @@ distributor:
 # num.partitions default, which would affect every other topic on the cluster.
 # Authentication is SCRAM-SHA-512 against the Strimzi KafkaUser `tempo`; the
 # credentials come from Vault via the tempo-kafka-secret ExternalSecret
-# (components/kafka).
+# (components/kafka). The broker address and TLS settings are overlay concerns:
+# dev uses the plain 9092 listener, prod the internal TLS listener 9093.
 ingest:
   kafka:
-    address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9092
     topic: tempo-traces
     auto_create_topic_enabled: false
     auto_create_topic_default_partitions: 1

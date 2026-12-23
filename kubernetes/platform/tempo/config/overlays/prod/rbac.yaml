@@ -1,0 +1,30 @@
+# Least-privilege access for the ESO Kubernetes provider ServiceAccount in the
+# tempo namespace: read only the Strimzi cluster CA Secret in the kafka
+# namespace and run its own permission reviews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tempo-kafka-ca-reader
+  namespace: kafka
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["cluster-cluster-ca-cert"]
+    verbs: ["get"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["selfsubjectrulesreviews", "selfsubjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tempo-kafka-ca-reader
+  namespace: kafka
+subjects:
+  - kind: ServiceAccount
+    name: tempo-kafka-ca-store
+    namespace: tempo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tempo-kafka-ca-reader

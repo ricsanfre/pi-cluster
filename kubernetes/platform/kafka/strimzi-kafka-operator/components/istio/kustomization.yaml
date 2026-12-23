@@ -5,6 +5,7 @@ resources:
   - peer-authentication.yaml
   - webhook-metrics-permissive.yaml
   - metrics-permissive.yaml
+  - kafka-broker-tls-permissive.yaml
 
 patches:
   - path: namespace-labels.yaml

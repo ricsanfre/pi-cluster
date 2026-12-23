@@ -1,0 +1,19 @@
+# Istio PeerAuthentication — Kafka broker internal TLS listener (port 9093)
+# PERMISSIVE on 9093 lets non-mesh observability clients (Tempo) use the
+# encrypted internal listener without joining the mesh. The plain 9092
+# listener and every other port remain STRICT under the namespace-wide
+# kafka-strict policy. Kafka TLS, SCRAM-SHA-512 authentication and ACLs are
+# still enforced on 9093.
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: kafka-broker-tls-permissive
+  namespace: kafka
+spec:
+  selector:
+    matchLabels:
+      strimzi.io/kind: Kafka
+  portLevelMtls:
+    "9093":
+      mode: PERMISSIVE

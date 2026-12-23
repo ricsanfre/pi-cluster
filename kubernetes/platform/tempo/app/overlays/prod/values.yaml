@@ -31,6 +31,28 @@ defaults:
         secretKeyRef:
           name: tempo-s3-secret
           key: S3_SECRET_ACCESS_KEY
+  extraVolumeMounts:
+    - name: kafka-ca
+      mountPath: /etc/tempo/kafka-ca
+      readOnly: true
+  extraVolumes:
+    - name: kafka-ca
+      secret:
+        secretName: tempo-kafka-ca
+        items:
+          - key: ca.crt
+            path: ca.crt
+
+# Use the internal TLS listener (9093) instead of the plain one: Tempo runs
+# outside the Istio ambient mesh and only 9093 has a port-level PERMISSIVE
+# PeerAuthentication exception. The CA is the Strimzi cluster CA copied into
+# the tempo namespace by components/kafka-tls.
+ingest:
+  kafka:
+    address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9093
+    tls:
+      enabled: true
+      caPath: /etc/tempo/kafka-ca/ca.crt
 
 # Configure S3 backend
 storage:

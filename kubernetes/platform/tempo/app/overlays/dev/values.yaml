@@ -9,6 +9,11 @@ storage:
   trace:
     backend: local
 
+# Dev Kafka has no TLS listener requirement (no Istio); use the plain listener.
+ingest:
+  kafka:
+    address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9092
+
 defaults:
   resources:
     requests:
