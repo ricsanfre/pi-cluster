@@ -26,7 +26,7 @@ See details in [Observability solution documentation](/docs/observability/) and 
 Tempo runs in microservices mode using `tempo-distributed` chart **4.4.1** (Tempo **3.1.1**). Tempo 3.0 replaced the ingester write path with a Kafka-backed architecture:
 
 - **Distributor**: receives traces (OTLP gRPC/HTTP, Jaeger, Zipkin) and writes them to Kafka.
-- **Kafka (Strimzi)**: durable queue for all trace data. A single `tempo-traces` topic is defined by a `KafkaTopic` CR (1 partition, replication factor 3, 24 h retention, `max.message.bytes` 16 MB, `cleanup.policy: delete`). Tempo authenticates with SCRAM-SHA-512 using the `tempo` `KafkaUser`.
+- **Kafka (Strimzi)**: durable queue for trace data between the distributor and its consumers (block-builder, live-store and optionally the metrics-generator). Microservices mode requires a Kafka-compatible broker; see [Configure Kafka](#configure-kafka).
 - **Block-builder**: consumes Kafka and writes **vParquet4** blocks with replication factor 1 to the S3 backend.
 - **Live-store**: consumes Kafka and serves recent-data queries (typically the last 30–60 minutes).
 - **Backend-scheduler** and **Backend-worker**: schedule and run block compaction and retention jobs, replacing the 2.x compactor.
@@ -34,10 +34,6 @@ Tempo runs in microservices mode using `tempo-distributed` chart **4.4.1** (Temp
 - **Metrics-generator**: disabled. Its former `local_blocks` processor was removed in Tempo 3.0; TraceQL metrics queries read the RF1 blocks written by the block-builder, and span metrics are produced by the OpenTelemetry Collector `spanmetrics` connector.
 
 Ingester and compactor components from Tempo 2.x no longer exist, and scalable monolithic (SSB) mode was removed. All Tempo components are part of the same binary and can run in monolithic mode (single process, no Kafka) or microservices mode (one process per component, Kafka required); Pi Cluster uses microservices mode.
-
-The Kafka topic, the `tempo` KafkaUser and the ExternalSecret that feeds both the KafkaUser and the Tempo client are managed in `kubernetes/platform/tempo/config/`. The topic is pre-created and `auto_create_topic_enabled` is `false` on purpose: Tempo's auto-creation changes the broker-wide `num.partitions` default, which would affect every other topic on the cluster.
-
-The `tempo` namespace is enrolled in the Istio ambient mesh (`components/istio` in the prod overlay) because the `kafka` namespace enforces STRICT mTLS (`kafka-strict`). ztunnel wraps Tempo's Kafka connections in mTLS while Tempo keeps using the internal plain listener with SASL/SCRAM, matching the `e-commerce` namespace. See [Istio](/docs/istio/) and [Kafka](/docs/kafka/).
 
 The block format is pinned to `vParquet4` (`storage.trace.block.version`) instead of Tempo 3.1's default `vParquet5`, so a rollback to Tempo 2.9 can still read blocks written after the migration.
 
@@ -115,6 +111,8 @@ Where `user_policy.json`, contains the following AWS access policies definition:
 ## Configure Kafka
 
 Tempo 3.x writes spans to Kafka before the block-builder and live-store consume them. Pi Cluster reuses the Strimzi Kafka cluster in the `kafka` namespace; the Strimzi operator and Kafka cluster installation are described in [Kafka](/docs/kafka/), see [Strimzi Operator installation procedure using Helm](/docs/kafka/#strimzi-operator-installation-procedure-using-helm) and [Deploy Kafka cluster](/docs/kafka/#deploy-kafka-cluster).
+
+The topic is pre-created and Tempo runs with `auto_create_topic_enabled: false` on purpose: Tempo's auto-creation changes the broker-wide `num.partitions` default, which would affect every other topic on the cluster.
 
 Create the `tempo-traces` topic with one partition (matching one block-builder and one live-store replica) in `tempo-traces-topic.yaml`:
 
