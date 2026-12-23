@@ -9,6 +9,7 @@ components:
   - ../../components/s3-backend
   - ../../components/monitoring
   - ../../components/kafka
+  - ../../components/istio
 
 configMapGenerator:
   - name: tempo-helm-values

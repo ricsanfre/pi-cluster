@@ -1,0 +1,10 @@
+# Add Istio ambient mesh label to the tempo namespace.
+# Tempo 3.x is a Kafka client, and the kafka namespace enforces STRICT mTLS
+# via kafka-strict; enrolling tempo in ambient lets ztunnel wrap the plain
+# Kafka listener (9092) connection in mTLS, like e-commerce.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tempo
+  labels:
+    istio.io/dataplane-mode: ambient
