@@ -38,6 +38,8 @@ configMapGenerator:
       - dashboards/tempo-resources.json
       - dashboards/tempo-operational.json
       - dashboards/tempo-rollout-progress.json
+      - dashboards/tempo-block-builder.json
+      - dashboards/tempo-livestore.json
   - name: tempo-helm-values
     behavior: merge
     files:

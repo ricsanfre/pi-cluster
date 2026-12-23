@@ -2,7 +2,7 @@
 title: Distributed Tracing (Tempo)
 permalink: /docs/tracing/
 description: How to deploy a distributed tracing solution based on Grafana Tempo.
-last_modified_at: "29-11-2026"
+last_modified_at: "23-12-2026"
 ---
 
 
@@ -11,9 +11,9 @@ Distributed tracing solution for Kubernetes cluster is based on [Grafana Tempo](
 ![tracing-architecture](/assets/img/tracing-architecture.png)
 
 
-Grafana Tempo is used as traces backend and Grafana as front-end. Tempo, integrates a [Open Telemetry collector](https://opentelemetry.io/docs/collector/) enabling the ingestion of traces generated with common open source tracing protocols like Jaeger, Zipkin, and OpenTelemetry.
+Grafana Tempo is used as traces backend and Grafana as front-end. Tempo integrates an [Open Telemetry collector](https://opentelemetry.io/docs/collector/) enabling the ingestion of traces generated with common open source tracing protocols like Jaeger, Zipkin, and OpenTelemetry.
 
-Tempo requires only an object storage backend to operate, and is integrated with Grafana, Prometheus, and Loki. An S3 Object Store will be used as Tempo backend.
+In microservices mode Tempo 3.x needs an object storage backend and a Kafka-compatible broker: trace spans are written to Kafka and the block-builder and live-store components consume them from there. Pi Cluster uses the existing Strimzi Kafka cluster and an S3 Object Store (RustFS) as Tempo backend. Tempo is integrated with Grafana, Prometheus, and Loki.
 
 Instead of using embedded Tempo's collector, Pi Cluster uses the same OpenTelemetry Collector deployed in the cluster for receiving and processing telemetry from applications and platform components. That allows to centralize telemetry processing and exporting in a single component, while supporting multiple backends (Prometheus for metrics, Elasticsearch for logs, Tempo for traces) and multiple collection paths (OTLP for instrumented workloads, Prometheus scraping and Fluent Bit collection for non-instrumented workloads).
 
@@ -23,32 +23,25 @@ See details in [Observability solution documentation](/docs/observability/) and 
 
 ## Tempo architecture
 
-Tempo architecture is displayed in the following picture (source: [Grafana documentation](https://grafana.com/docs/tempo/latest/operations/architecture/)):
+Tempo runs in microservices mode using `tempo-distributed` chart **4.4.1** (Tempo **3.1.1**). Tempo 3.0 replaced the ingester write path with a Kafka-backed architecture:
 
-![Tempo-Architecture](/assets/img/tempo_arch.png)
+- **Distributor**: receives traces (OTLP gRPC/HTTP, Jaeger, Zipkin) and writes them to Kafka.
+- **Kafka (Strimzi)**: durable queue for all trace data. A single `tempo-traces` topic is defined by a `KafkaTopic` CR (1 partition, replication factor 3, 24 h retention, `max.message.bytes` 16 MB, `cleanup.policy: delete`). Tempo authenticates with SCRAM-SHA-512 using the `tempo` `KafkaUser`.
+- **Block-builder**: consumes Kafka and writes **vParquet4** blocks with replication factor 1 to the S3 backend.
+- **Live-store**: consumes Kafka and serves recent-data queries (typically the last 30–60 minutes).
+- **Backend-scheduler** and **Backend-worker**: schedule and run block compaction and retention jobs, replacing the 2.x compactor.
+- **Query-frontend** and **Querier**: query API; the querier reads recent traces from live-stores and historical blocks from S3.
+- **Metrics-generator**: disabled. Its former `local_blocks` processor was removed in Tempo 3.0; TraceQL metrics queries read the RF1 blocks written by the block-builder, and span metrics are produced by the OpenTelemetry Collector `spanmetrics` connector.
 
-Tempo architecture is quite similar to Loki's.
+Ingester and compactor components from Tempo 2.x no longer exist, and scalable monolithic (SSB) mode was removed. All Tempo components are part of the same binary and can run in monolithic mode (single process, no Kafka) or microservices mode (one process per component, Kafka required); Pi Cluster uses microservices mode.
 
-- Distributor: responsible for collect traces in different formats (Jaeger, Zipkin, OpenTelemetry)
-- Ingester: responsible for batching trace into blocks and storing them in S3 backend
-- Query Frontend: responsible for sharding the search space for an incoming query and distributed the sharded query to querier component
-- Querier: responsible for finding the requested trace id in either the ingesters or the backend storage
-- Compactor: responsible for compacting trace blocks in the backend.
+The Kafka topic, the `tempo` KafkaUser and the ExternalSecret that feeds both the KafkaUser and the Tempo client are managed in `kubernetes/platform/tempo/config/`. The topic is pre-created and `auto_create_topic_enabled` is `false` on purpose: Tempo's auto-creation changes the broker-wide `num.partitions` default, which would affect every other topic on the cluster.
 
-All Tempo components are included within a single binary (docker image) that  supports two different deployments modes (helm installation) where the above components can be started in different PODs:
+The `tempo` namespace is enrolled in the Istio ambient mesh (`components/istio` in the prod overlay) because the `kafka` namespace enforces STRICT mTLS (`kafka-strict`). ztunnel wraps Tempo's Kafka connections in mTLS while Tempo keeps using the internal plain listener with SASL/SCRAM, matching the `e-commerce` namespace. See [Istio](/docs/istio/) and [Kafka](/docs/kafka/).
 
-- Monolithic mode
+The block format is pinned to `vParquet4` (`storage.trace.block.version`) instead of Tempo 3.1's default `vParquet5`, so a rollback to Tempo 2.9 can still read blocks written after the migration.
 
-  In this mode, all Tempo components are running in a single process (container).
-
-- Microservices mode
-
-  In microservices mode, components are deployed in distinct processes. Scaling and HA is specified by microservice.
-
-
-Further details in Tempo architecture documentation: [Tempo Architecture](https://grafana.com/docs/tempo/latest/operations/architecture/) and [Tempo deployment](https://grafana.com/docs/tempo/latest/setup/deployment/)
-
-Tempo will be installed using microservices mode configuring an S3 Object Storage Server as backend.
+Further details: [Tempo architecture](https://grafana.com/docs/tempo/latest/introduction/architecture/) and [Migrate from Tempo 2.x to 3.0](https://grafana.com/docs/tempo/latest/set-up-for-tracing/setup-tempo/migrate-to-3/).
 
 ## Configure S3 Server
 
@@ -58,9 +51,7 @@ Grafana Tempo needs to store two different types of data: chunks and indexes. Bo
 
 {{site.data.alerts.note}}
 
-Tempo helm chart is able to install an S3 service as a subchart, but its installation will be disabled and the S3 Storage Service already deployed in the cluster will be used as Tempo's backend. 
-
-As part of the S3 Storage Service installation, Tempo's S3 bucket, policy and user is already configured.
+The `tempo-distributed` chart no longer bundles a MinIO subchart (removed in the 4.x chart). Tempo requires an externally managed S3-compatible object store; Pi Cluster uses the RustFS service already deployed in the cluster, where Tempo's `k3s-tempo` bucket, policy and user are already configured.
 See documentation: ["PiCluster - S3 Backup Backend"](/docs/rustfs/).
 
 {{site.data.alerts.end}}
@@ -123,21 +114,25 @@ Where `user_policy.json`, contains the following AWS access policies definition:
 
 ## Tempo Installation
 
-- Step 1: Add the Grafana repository:
+Pi Cluster deploys Tempo with Flux (see [GitOps installation](#gitops-installation)). The equivalent manual installation uses the `grafana-community/helm-charts` repository, where `tempo-distributed` ships Tempo 3.x:
+
+- Step 1: Add the Helm repository:
   ```shell
-  helm repo add grafana https://grafana.github.io/helm-charts
-  ```
-- Step2: Fetch the latest charts from the repository:
-  ```shell
+  helm repo add grafana-community https://grafana-community.github.io/helm-charts
   helm repo update
   ```
-- Step 3: Create namespace
+- Step 2: Create the namespace:
   ```shell
   kubectl create namespace tempo
   ```
-- Step 4: Create file `tempo-values.yml`
+- Step 3: Create the `tempo-traces` KafkaTopic and the `tempo` KafkaUser (SCRAM-SHA-512 + ACLs) in the `kafka` namespace. The cluster manifests live in `kubernetes/platform/tempo/config/`; a topic with one partition matches one block-builder and one live-store replica.
+- Step 4: Create `tempo-values.yml`:
 
-  ```yml
+  ```yaml
+  tempo:
+    image:
+      tag: "3.1.1"
+
   streamOverHTTPEnabled: true
 
   # Enable trace ingestion
@@ -154,20 +149,6 @@ Where `user_policy.json`, contains the following AWS access policies definition:
         enabled: true
       thriftHttp:
         enabled: true
-    opencensus:
-      enabled: true
-
-  # Configure S3 backend
-  storage:
-    trace:
-      backend: s3
-      s3:
-        bucket: k3s-tempo
-        endpoint: <s3_endpoint>
-        region: eu-west-1
-        access_key: <s3_tempo_user>
-        secret_key: <s3_tempo_key>
-        insecure: false
 
   # Configure distributor
   distributor:
@@ -175,47 +156,99 @@ Where `user_policy.json`, contains the following AWS access policies definition:
       log_received_spans:
         enabled: true
 
-  # Enable metrics-generator so TraceQL metrics queries such as rate() work
-  metricsGenerator:
-    enabled: true
-    config:
-      processor:
-        local_blocks:
-          filter_server_spans: false
-          flush_to_storage: true
+  # Kafka ingest path (Tempo 3.x microservices mode)
+  ingest:
+    kafka:
+      address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9092
+      topic: tempo-traces
+      auto_create_topic_enabled: false
+      auto_create_topic_default_partitions: 1
+      sasl:
+        mechanism: SCRAM-SHA-512
+        existingSecret: tempo-kafka-secret
+        usernameKey: username
+        passwordKey: password
 
-  # Disable built-in S3 server subchart
-  minio:
+  # Configure S3 backend and pin the block format so Tempo 2.9 can still read it on rollback
+  storage:
+    trace:
+      backend: s3
+      block:
+        version: vParquet4
+      s3:
+        bucket: k3s-tempo
+        endpoint: "${S3_SERVER}:9091"
+        region: eu-west-1
+        access_key: $${S3_ACCESS_KEY_ID}
+        secret_key: $${S3_SECRET_ACCESS_KEY}
+        insecure: false
+
+  # One Kafka partition: block-builder and live-store replicas must match the partition count
+  backendScheduler:
+    enabled: true
+  backendWorker:
+    replicas: 1
+  blockBuilder:
+    enabled: true
+    replicas: 1
+  liveStore:
+    enabled: true
+    replicas: 1
+
+  # Removed in Tempo 3.0 (local_blocks processor); disabled here
+  metricsGenerator:
     enabled: false
   ```
 
   This configuration:
 
-  - Enable S3 as storage backend, providing S3 credentials and bucket.
+  - Enables the Kafka ingest path and SCRAM authentication.
+  - Enables S3 as storage backend and pins the `vParquet4` block format.
+  - Sets one block-builder and one live-store replica to match the single `tempo-traces` partition.
+  - Enables trace ingestion of OTLP, Jaeger and Zipkin protocols.
+  - Enables Tempo search streaming for Grafana (`streamOverHTTPEnabled: true`).
 
-  - Enable traces ingestion of different protocols.
-
-  - Enable Tempo search streaming for Grafana (`streamOverHTTPEnabled: true`).
-
-  - Enable the metrics-generator so TraceQL metrics queries can use a live ring.
-
-  - Disable minio server installation (`minio.enabled`)
-
-- Step 3: Install Tempo in `tempo` namespace
+- Step 5: Install Tempo in the `tempo` namespace:
   ```shell
-  helm install tempo grafana/tempo-distributed -f tempo-values.yml --namespace tempo
+  helm install tempo grafana-community/tempo-distributed --version 4.4.1 -f tempo-values.yml --namespace tempo
   ```
-- Step 4: Check status of Loki pods
+- Step 6: Check the Tempo pods:
   ```shell
   kubectl get pods -l app.kubernetes.io/name=tempo -n tempo
   ```
 
 ### GitOps installation
 
-As an alternative, for GitOps deployments, instead of hardcoding S3 credentials within Helm chart values, a external secret can be configured leveraging [Tempo's capability of using environment variables in config file](https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration).
+As an alternative, for GitOps deployments, instead of hardcoding S3 credentials within Helm chart values, an ExternalSecret can be configured leveraging [Tempo's capability of using environment variables in config file](https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration).
 
-The following secret need to be created:
-```yml
+Pi Cluster keeps the Tempo manifests under `kubernetes/platform/tempo/`:
+
+```text
+kubernetes/platform/tempo/
+├── app/
+│   ├── base/
+│   │   ├── helm.yaml          # HelmRelease (chart 4.4.1) + HelmRepository grafana-community
+│   │   └── values.yaml        # shared values: Kafka ingest, SCRAM, vParquet4, receivers
+│   ├── overlays/dev/          # local storage, single replicas
+│   ├── overlays/prod/         # S3 backend, resources, memcached sizing, S3 env
+│   └── components/
+│       ├── s3-backend/        # ExternalSecret s3/tempo -> tempo-s3-secret
+│       ├── kafka/             # ExternalSecret kafka/tempo -> tempo-kafka-secret (SCRAM)
+│       ├── istio/             # Namespace label istio.io/dataplane-mode: ambient (prod only)
+│       └── monitoring/        # ServiceMonitors, GrafanaDashboards, PrometheusRules
+└── config/
+    └── base/                  # KafkaTopic tempo-traces, KafkaUser tempo, ExternalSecret
+```
+
+- `terraform/vault/resources/secrets/kafka.json` defines the `kafka/tempo` Vault secret; `make configure-vault` creates it before the credentials can sync.
+- `components/kafka` syncs the SCRAM username/password into the `tempo` namespace; `config/base/kafka-topic.yaml` and `config/base/kafka-user.yaml` manage the topic and the KafkaUser in the `kafka` namespace.
+- `tempo-config` Flux Kustomization depends on `kafka-cluster-app` and `external-secrets-config`; `tempo-app` depends on `external-secrets-config`, `longhorn-app`, `kafka-cluster-app` and `tempo-config`.
+- Prod values set `defaults.extraArgs: ['-config.expand-env=true']` and `defaults.extraEnv` (S3 credentials) once for every Tempo component; S3 placeholders are written as `$${...}` so Flux post-build substitution leaves `${...}` for Tempo's env expansion. The chart injects `GOMEMLIMIT` from each component's memory limit.
+- The `tempo` namespace is labelled `istio.io/dataplane-mode: ambient` in prod so ztunnel encrypts the Kafka connection to the STRICT `kafka` namespace; dev does not enable Istio.
+
+The S3 secret synced by External Secrets has this shape:
+
+```yaml
 apiVersion: v1
 kind: Secret
 metadata:
@@ -223,169 +256,11 @@ metadata:
   namespace: tempo
 type: Opaque
 data:
-  S3_ACCESS_KEY_ID: < minio_tempo_user | b64encode >
-  S3_SECRET_ACCESS_KEY: < minio_tempo_key | b64encode >
+  S3_ACCESS_KEY_ID: < s3_tempo_user | b64encode >
+  S3_SECRET_ACCESS_KEY: < s3_tempo_key | b64encode >
 ```
 
-And the following Helm values has to be provided:
-
-```yml
-streamOverHTTPEnabled: true
-
-# Enable trace ingestion
-traces:
-  otlp:
-    grpc:
-      enabled: true
-    http:
-      enabled: true
-  zipkin:
-    enabled: true
-  jaeger:
-    thriftCompact:
-      enabled: true
-    thriftHttp:
-      enabled: true
-  opencensus:
-    enabled: true
-
-# Configure S3 backend
-storage:
-  trace:
-    backend: s3
-    s3:
-      bucket: k3s-tempo
-      endpoint: "${S3_SERVER}:9091"
-      region: eu-west-1
-      access_key: ${S3_ACCESS_KEY_ID}
-      secret_key: ${S3_SECRET_ACCESS_KEY}
-      insecure: false
-
-# Configure distributor
-distributor:
-  config:
-    log_received_spans:
-      enabled: true
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-# Configure ingester
-ingester:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-# Configure compactor
-compactor:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-# Configure querier
-querier:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-# Configure query-frontend
-queryFrontend:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-
-# Enable metrics-generator so TraceQL metrics queries such as rate() work
-metricsGenerator:
-  enabled: true
-  config:
-    processor:
-      local_blocks:
-        filter_server_spans: false
-        flush_to_storage: true
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-
-# Disable built-in S3 server subchart
-minio:
-  enabled: false
-```
-
-As tempo is running in distributed mode, extra arguments for each of the services that will be connecting to S3 storage service has to be configured. This means that we have to apply the configuration to the following services:
--   distributor
--   compactor
--   ingester
--   metrics-generator
--   querier
--   query-frontend
+The Kafka SCRAM secret (`tempo-kafka-secret`) carries `username` and `password`, consumed by the `KafkaUser` and passed to Tempo with `-ingest.sasl-username`/`-ingest.sasl-password` (chart `ingest.kafka.sasl.existingSecret`).
 
 
 ## Tempo Configuration
@@ -609,8 +484,8 @@ spec:
 ### Metrics
 
 Tempo exposes its own metrics in Prometheus format on the `http-metrics` port of every component.
-They are the only way to see the ingester internals — live traces, WAL and block flushes, the Go heap
-— which cAdvisor and pod logs cannot show.
+They are the only way to see the Kafka ingest path (distributor produce, consumer lag), live-store
+readiness, block-builder flushes and the Go heap — which cAdvisor and pod logs cannot show.
 
 #### Prometheus Integration
 
@@ -642,11 +517,10 @@ metaMonitoring:
     enabled: true
 ```
 
-This emits one `ServiceMonitor` per component — `compactor`, `distributor`, `ingester`,
-`metrics-generator`, `querier`, `query-frontend` and `memcached` — all on the `http-metrics` port of
-the `tempo` namespace. Without the component nothing scrapes Tempo: the namespace has no
-`ServiceMonitor` and no `PodMonitor`, which is why the ingester memory question of the 2026-11
-incidents could only be argued from `container_memory_working_set_bytes`.
+This emits one `ServiceMonitor` per Tempo component — `distributor`, `querier`, `query-frontend`,
+`backend-scheduler`, `backend-worker`, `block-builder` and `live-store` — all on the `http-metrics`
+port of the `tempo` namespace. Without the component nothing scrapes Tempo: the namespace has no
+`ServiceMonitor` and no `PodMonitor`.
 
 No extra labels are needed. Prometheus runs with `serviceMonitorSelector: {}`, the
 `cluster-relabeling` scrape class sets `cluster=pi-cluster` on every scraped metric, and the
@@ -657,7 +531,7 @@ Verify the scrape:
 
 ```shell
 kubectl --context picluster-prod -n tempo get servicemonitors
-kubectl --context picluster-prod -n tempo get pod tempo-ingester-0 \
+kubectl --context picluster-prod -n tempo get pod tempo-live-store-0 \
   -o jsonpath='{.status.containerStatuses[0].restartCount}{"\n"}'
 ```
 
@@ -665,8 +539,10 @@ kubectl --context picluster-prod -n tempo get pod tempo-ingester-0 \
 PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
 # one row per scraped component
 $PROM?query=count%20by%20(job)%20(up%7Bnamespace%3D%22tempo%22%7D)
-# ingester internals: live traces, blocks flushed, failed flushes
-$PROM?query=tempo_ingester_live_traces
+# Kafka ingest path: distributor writes, live-store readiness and consumer lag
+$PROM?query=sum(rate(tempo_distributor_kafka_write_bytes_total%5B5m%5D))
+$PROM?query=tempo_live_store_ready
+$PROM?query=tempo_ingest_group_partition_lag_seconds
 ```
 
 #### Grafana Dashboards
@@ -689,7 +565,7 @@ kubernetes/platform/tempo/app/components/monitoring/
 └── grafana-dashboards.yaml # GrafanaDashboard resources
 ```
 
-Five dashboards are generated from the compiled bundle
+Seven dashboards are generated from the compiled bundle
 (`operations/tempo-mixin-compiled/dashboards`, because several of them only exist as `.libsonnet`
 sources under `tempo-mixin/dashboards`), together with the mixin's alerting and recording rules:
 
@@ -698,14 +574,16 @@ sources under `tempo-mixin/dashboards`), together with the mixin's alerting and 
 - `Tempo / Resources`
 - `Tempo Operational`
 - `Rollout progress`
+- `Tempo / Block builder`
+- `Tempo / Livestore`
 
 Three are deliberately skipped, and `src/generate.sh` holds the list:
 
 | Skipped | Reason |
 | --- | --- |
-| `tempo-block-builder` | Kafka ingest path; this cluster runs no Kafka backends |
 | `tempo-tenants` | Single-tenant deployment through `overrides.defaults` |
 | `tempo-backendwork` | Compaction depth, already covered by Writes and Operational |
+| `tempo-service-graph` | Needs the metrics-generator service-graphs processor (disabled); span metrics come from the OTel Collector spanmetrics connector |
 {: .table .border-dark }
 
 Three local modifications are applied by `src/generate.sh` while generating, because the mixin
@@ -743,7 +621,7 @@ The version lives in one place, `build/src/pin.env`, annotated for Renovate:
 
 ```bash
 # renovate: datasource=github-tags depName=grafana/tempo
-TEMPO_VERSION=v2.9.0
+TEMPO_VERSION=v3.1.1
 ```
 
 Three things keep it honest:
@@ -772,10 +650,10 @@ dashboard diff nobody made. Note that `TEMPO_VERSION` must stay equal to the Hel
 (`job=~"$namespace/<component>"`, which the chart's ServiceMonitor relabeling produces) can change
 shape.
 
-`Tempo / Resources` is the dashboard to open when the ingester is suspected of approaching its
-memory limit: it puts the Go heap next to the container working set, which separates heap growth from
-allocator and page-cache behaviour. `OPS-003` checks the same failure from the other side, through the
-restart count and `lastState.terminated.reason`.
+`Tempo / Resources` is the dashboard to open when a Tempo component is suspected of approaching
+its memory limit: it puts the Go heap next to the container working set, which separates heap growth
+from allocator and page-cache behaviour. `OPS-003` checks the same failure from the other side,
+through the restart count and `lastState.terminated.reason`.
 
 ### Alerting
 
@@ -784,7 +662,7 @@ the dashboards wraps them into two `PrometheusRule` resources in the `tempo` nam
 
 | Resource | Content |
 | --- | --- |
-| `tempo-alerts` | 27 alerts in the `tempo_alerts` group — ring health, compaction, ingester flushes, polling, tenant index, blocklist growth, overrides reload |
+| `tempo-alerts` | 33 alerts in the `tempo_alerts` group — ring health, Kafka ingest groups and partition lag, block-builder/live-store, compaction jobs, polling, tenant index, blocklist growth, overrides reload, distributor Kafka produce failures |
 | `tempo-rules` | 6 recording rules in the `tempo_rules` group (`cluster_namespace_job_route:tempo_request_duration_seconds:*`), consumed by the alerts |
 {: .table .border-dark }
 
@@ -793,12 +671,13 @@ They are picked up without further wiring: Prometheus runs with `ruleSelector: {
 [runbook](https://github.com/grafana/tempo/blob/main/operations/tempo-mixin/runbook.md) that the
 `runbook_url` annotations point at describes what to do for each alert.
 
-Several of the shipped alerts target components this cluster does not run — `TempoBlockBuilder*`
-(Kafka ingest path), `TempoBackendScheduler*` / `TempoBackendWorker*`, `TempoVulture*` and
-`TempoMetricsGeneratorPartitionLagCritical` (partition lag over Kafka). Their expressions select
-series that do not exist here, and none of them uses `absent()`, so they stay silent instead of
-firing on missing data. They are kept rather than filtered so the set stays identical to upstream and
-a future feature adoption needs no change to the skips list.
+Several of the shipped alerts target components this cluster does not run — the metrics-generator
+(disabled) and Tempo Vulture (not deployed), plus zone-aware live-store alerts (zone-aware
+replication is off). Their expressions select series that do not exist here, and none of them uses
+`absent()`, so they stay silent instead of firing on missing data. They are kept rather than
+filtered so the set stays identical to upstream and a future feature adoption needs no change to the
+skips list. The Kafka ingest and backend-scheduler/worker alerts are now relevant because those
+components run in this cluster.
 
 Verify and tune:
 

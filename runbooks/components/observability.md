@@ -303,6 +303,137 @@ Rollback:
 1. Revert recent Loki config/image changes.
 2. Reconcile observability manifests and revalidate ingestion.
 
+## OBS-005 Tempo Tracing Pipeline Outage
+
+<a id="runbook-obs-005"></a>
+Runbook ID: `OBS-005`
+Owner: Observability Platform
+Severity: `SEV-2`
+
+Objective: Restore trace ingestion and querying when Grafana/Tempo shows no new traces or Tempo
+components are not Ready. Tempo 3.x runs the Kafka ingest path: distributor -> `tempo-traces` ->
+block-builder/live-store, with backend-scheduler/backend-worker for compaction. See
+`/docs/tracing/` for the architecture.
+
+Preconditions:
+- `kubectl --context picluster-prod` and `flux` on the controller.
+- Access to the `tempo`, `kafka` and `kube-prom-stack` namespaces.
+- Git access to the Tempo 3.x migration commits for the rollback path.
+
+Procedure:
+
+1. Confirm the failing layer before changing anything.
+
+```bash
+flux --context picluster-prod get kustomizations -n flux-system | grep -E 'tempo|kafka'
+flux --context picluster-prod get helmreleases -n tempo
+kubectl --context picluster-prod -n tempo get pods -o wide
+kubectl --context picluster-prod -n tempo get events --sort-by=.lastTimestamp | tail -20
+kubectl --context picluster-prod -n tempo logs tempo-live-store-0 --tail=100
+kubectl --context picluster-prod -n tempo logs tempo-block-builder-0 --tail=100
+```
+
+2. Check the Kafka prerequisite (topic, KafkaUser, SCRAM secret).
+
+```bash
+kubectl --context picluster-prod -n kafka get kafkatopic tempo-traces kafkauser tempo
+kubectl --context picluster-prod -n tempo get externalsecret tempo-kafka-externalsecret
+```
+
+Healthy: `KafkaTopic/tempo-traces` `READY=True`, `KafkaUser/tempo` `READY=True`, and the
+ExternalSecret `SecretSynced=True`. If the secret fails, check the Vault entry `kafka/tempo`
+(`terraform/vault/resources/secrets/kafka.json`, applied with `make configure-vault`).
+
+3. Check the mesh path. The `kafka` namespace enforces `kafka-strict` (STRICT mTLS); the non-mesh
+   Tempo client is only allowed when the `tempo` namespace is enrolled in Istio ambient.
+
+```bash
+kubectl --context picluster-prod get ns tempo -o jsonpath='{.metadata.labels.istio\.io/dataplane-mode}{"\n"}'
+```
+
+Expected: `ambient`. If it is empty, reconcile `tempo-app` (the label comes from
+`kubernetes/platform/tempo/app/components/istio`) and restart the Tempo pods so ztunnel captures
+them. Symptom in `tempo-live-store-0` / `tempo-block-builder-0` logs:
+`broker closed the connection immediately during api versions negotiation` or `is TLS missing?`.
+
+4. Check ingest metrics and Kafka lag through the Prometheus proxy.
+
+```bash
+PROM='kubectl --context picluster-prod get --raw /api/v1/namespaces/kube-prom-stack/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/query'
+$PROM?query=sum%20(rate(tempo_distributor_kafka_write_bytes_total%5B5m%5D))
+$PROM?query=tempo_live_store_ready
+$PROM?query=max%20by%20(group,%20partition)%20(tempo_ingest_group_partition_lag_seconds)
+$PROM?query=sum%20(rate(tempo_block_builder_flush_size_bytes_count%5B5m%5D))
+```
+
+Healthy: distributor writes > 0 while traces are flowing, `tempo_live_store_ready` = 1,
+partition lag stays flat, and block-builder flushes blocks as data ages out of the live window.
+
+5. Check the query path and S3 backend.
+
+```bash
+kubectl --context picluster-prod -n tempo get externalsecret tempo-externalsecret
+kubectl --context picluster-prod get --raw "/api/v1/namespaces/tempo/services/tempo-query-frontend:3200/proxy/api/search?limit=1"
+kubectl --context picluster-prod -n tempo logs deploy/tempo-querier --tail=100
+```
+
+Healthy: `SecretSynced=True`, the search API returns trace IDs, and querier logs show no S3
+credential/endpoint errors.
+
+6. Recover a failed Helm upgrade. Chart `1.64.0` -> `4.4.1` changed the memcached Service to
+   headless and renamed the StatefulSet `serviceName`, both immutable. The rollout fails with
+   `spec.clusterIPs[0]: ["None"] may not change once set` and `spec.serviceName ... field is
+   immutable`. Recreate the old objects and let Flux retry:
+
+```bash
+flux --context picluster-prod suspend hr tempo -n tempo
+helm --kube-context picluster-prod -n tempo history tempo --max 5
+kubectl --context picluster-prod -n tempo delete statefulset tempo-memcached
+kubectl --context picluster-prod -n tempo delete service tempo-memcached
+flux --context picluster-prod resume hr tempo -n tempo
+```
+
+If the release is stuck in repeated rollbacks, complete a healthy revision first
+(`helm --kube-context picluster-prod -n tempo rollback tempo <deployed-rev>`), delete the old
+memcached objects again, then let Flux upgrade to 4.4.1.
+
+Verify:
+
+- `flux get kustomizations -n flux-system` and `flux get helmreleases -A` are all `Ready=True`;
+  `HelmRelease/tempo` reports `Ready=True` with chart `4.4.1` and no `ConfigurationWarning`.
+- All Tempo pods (`distributor`, `querier`, `query-frontend`, `backend-scheduler`,
+  `backend-worker`, `block-builder`, `live-store`, `memcached`) are `Running`.
+- New traces appear in Grafana/Tempo and the search API returns results; distributor Kafka writes
+  increase and Kafka consumer lag is flat.
+- No `TempoDistributorKafkaProduceFailing` or `TempoLiveStore*`/`TempoBlockBuilder*` alerts fire.
+
+Rollback (back to Tempo 2.x):
+
+The migration pins `storage.trace.block.version: vParquet4` so Tempo 2.9 can read blocks written by
+3.x. Kafka credentials/topic and the ambient namespace label can remain while 2.x runs; 2.x does not
+use Kafka.
+
+1. Suspend the HelmRelease so Flux does not fight the rollout: `flux --context picluster-prod
+   suspend hr tempo -n tempo`.
+2. Delete the `tempo-memcached` Service and StatefulSet once more: going back to chart `1.64.0`
+   hits the same immutable fields in reverse (the 4.4.1 objects are headless with
+   `serviceName: tempo-memcached`, 1.64.0 uses a ClusterIP Service with `serviceName: memcached`).
+3. Revert the Tempo 3.x migration commit/PR through a new Git commit (never rewrite history) and
+   merge it during the rollback window so `master` restores chart `1.64.0` and the 2.x values
+   (ingester, compactor, `metrics-generator` local-blocks, S3 env wiring).
+4. Reconcile source + root Kustomization and resume the HelmRelease; confirm 2.x pods
+   (`ingester`, `compactor`, `distributor`, `querier`, `query-frontend`, `metrics-generator`,
+   `memcached`) are Ready and historical queries work.
+5. Keep the `tempo-traces` KafkaTopic/KafkaUser until 2.x is confirmed healthy; remove them later
+   in a follow-up commit. Expect a short ingest gap during the cutover: traces not yet flushed by
+   3.x live-stores/block-builders may need Kafka or a later replay, and clients retry while Tempo
+   is unavailable.
+
+References:
+- `/docs/tracing/` — Tempo 3.x architecture, values and monitoring.
+- Issue `#2065` — migration plan and decisions; upstream [Migrate to 3.0](https://grafana.com/docs/tempo/latest/set-up-for-tracing/setup-tempo/migrate-to-3/).
+- `kubernetes/platform/tempo/` — app overlays, Kafka config, monitoring/dashboards.
+
 ## OBS-006 Prometheus TSDB Capacity and Cardinality
 
 <a id="runbook-obs-006"></a>
