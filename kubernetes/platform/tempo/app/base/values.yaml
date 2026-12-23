@@ -57,9 +57,10 @@ ingest:
       usernameKey: username
       passwordKey: password
 
-# Pin the block format to the last version Tempo 2.x can read, so a rollback to
-# 2.9 still opens blocks flushed by 3.x. Tempo 3.1 defaults to vParquet5.
+# Tempo 3.1 default block format. Existing vParquet4 blocks remain readable, but
+# blocks written as vParquet5 cannot be read by Tempo 2.x (the 2.9 rollback path
+# is closed).
 storage:
   trace:
     block:
-      version: vParquet4
+      version: vParquet5
