@@ -144,6 +144,15 @@ metricsGenerator:
 # unset (Tempo 2.x left it at the 64 MB built-in default). Keep the cache
 # bounded for the Pi nodes.
 memcached:
+  # Chart 4.5 changed the default memcached liveness handler from exec to
+  # tcpSocket. Keep the existing process check explicitly: server-side apply
+  # otherwise adds tcpSocket next to the live exec handler and the StatefulSet
+  # update is rejected ("may not specify more than 1 handler type").
+  livenessProbe:
+    exec:
+      command:
+        - pgrep
+        - memcached
   allocatedMemory: 256
   maxItemMemory: 5
   resources:
