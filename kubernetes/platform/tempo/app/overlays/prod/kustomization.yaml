@@ -8,6 +8,7 @@ resources:
 components:
   - ../../components/s3-backend
   - ../../components/monitoring
+  - ../../components/kafka
 
 configMapGenerator:
   - name: tempo-helm-values

@@ -2,13 +2,17 @@
 #
 # Only settings shared by every environment. Storage backend, S3 credentials,
 # replicas and metrics-generator enablement are overlay concerns.
+#
+# Tempo 3.x microservices mode replaces the ingester/compactor write path with
+# Kafka: distributor -> Kafka -> block-builder (blocks to storage) and
+# live-store (recent queries); backend-scheduler/backend-worker compact blocks.
 
-# Pin the image independently of the chart appVersion (1.64.0 ships 2.10.0).
-# 2.10.11 carries the security fixes; the mixin pin in components/monitoring
-# must match this tag, not the chart appVersion.
+# Pin the image independently of the chart appVersion (currently 3.1.1).
+# The mixin pin in components/monitoring must match this tag, not the chart
+# appVersion.
 tempo:
   image:
-    tag: "2.10.11"
+    tag: "3.1.1"
 
 streamOverHTTPEnabled: true
 
@@ -35,6 +39,29 @@ distributor:
     log_received_spans:
       enabled: true
 
-# Disable Minio server installation
-minio:
-  enabled: false
+# Kafka ingest path (Tempo 3.x microservices mode).
+#
+# The topic is created by the KafkaTopic CR in kubernetes/platform/tempo/config,
+# so auto-creation stays off: Tempo's auto-create sets the broker-wide
+# num.partitions default, which would affect every other topic on the cluster.
+# Authentication is SCRAM-SHA-512 against the Strimzi KafkaUser `tempo`; the
+# credentials come from Vault via the tempo-kafka-secret ExternalSecret
+# (components/kafka).
+ingest:
+  kafka:
+    address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9092
+    topic: tempo-traces
+    auto_create_topic_enabled: false
+    auto_create_topic_default_partitions: 1
+    sasl:
+      mechanism: SCRAM-SHA-512
+      existingSecret: tempo-kafka-secret
+      usernameKey: username
+      passwordKey: password
+
+# Pin the block format to the last version Tempo 2.x can read, so a rollback to
+# 2.9 still opens blocks flushed by 3.x. Tempo 3.1 defaults to vParquet5.
+storage:
+  trace:
+    block:
+      version: vParquet4

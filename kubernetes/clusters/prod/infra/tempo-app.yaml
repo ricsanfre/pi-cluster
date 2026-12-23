@@ -13,6 +13,8 @@ spec:
   dependsOn:
     - name: external-secrets-config
     - name: longhorn-app
+    - name: kafka-cluster-app
+    - name: tempo-config
   path: ./kubernetes/platform/tempo/app/overlays/prod
   prune: true
   wait: true

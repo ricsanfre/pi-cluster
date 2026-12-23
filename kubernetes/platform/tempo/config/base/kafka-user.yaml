@@ -1,0 +1,51 @@
+# Strimzi KafkaUser for Tempo (SCRAM-SHA-512).
+#
+# One identity for every Tempo component: distributors write to the topic,
+# block-builders and live-stores read it, and all of them commit consumer
+# offsets. With no consumer_group configured Tempo uses each pod's instance ID
+# as the group (live-store strips the numeric suffix, so groups are
+# tempo-live-store and tempo-block-builder-<ordinal>); the `tempo-` prefix
+# covers both and the metrics-generator if it is ever enabled.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: tempo
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  authentication:
+    type: scram-sha-512
+    password:
+      valueFrom:
+        secretKeyRef:
+          name: tempo-kafka-secret
+          key: password
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: cluster
+          name: kafka-cluster
+          patternType: literal
+        operations:
+          - Describe
+          # Tempo's producer uses acks=all with idempotent writes.
+          - IdempotentWrite
+        host: "*"
+      - resource:
+          type: topic
+          name: tempo-traces
+          patternType: literal
+        operations:
+          - Read
+          - Write
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: tempo-
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
