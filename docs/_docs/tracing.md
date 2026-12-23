@@ -112,6 +112,108 @@ Where `user_policy.json`, contains the following AWS access policies definition:
 }
 ```
 
+## Configure Kafka
+
+Tempo 3.x writes spans to Kafka before the block-builder and live-store consume them. Pi Cluster reuses the Strimzi Kafka cluster in the `kafka` namespace; the Strimzi operator and Kafka cluster installation are described in [Kafka](/docs/kafka/), see [Strimzi Operator installation procedure using Helm](/docs/kafka/#strimzi-operator-installation-procedure-using-helm) and [Deploy Kafka cluster](/docs/kafka/#deploy-kafka-cluster).
+
+Create the `tempo-traces` topic with one partition (matching one block-builder and one live-store replica) in `tempo-traces-topic.yaml`:
+
+```yaml
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tempo-traces
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  topicName: tempo-traces
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: "86400000"
+    max.message.bytes: "16000000"
+    min.insync.replicas: "2"
+```
+
+Create the `tempo` KafkaUser with SCRAM-SHA-512 authentication and ACLs for the `tempo-traces` topic, the `block-builder` consumer group and `tempo-` group prefix, and cluster `Describe`/`IdempotentWrite` in `tempo-kafka-user.yaml`:
+
+```yaml
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: tempo
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  authentication:
+    type: scram-sha-512
+    password:
+      valueFrom:
+        secretKeyRef:
+          name: tempo-kafka-secret
+          key: password
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: cluster
+          name: kafka-cluster
+          patternType: literal
+        operations:
+          - Describe
+          - IdempotentWrite
+        host: "*"
+      - resource:
+          type: topic
+          name: tempo-traces
+          patternType: literal
+        operations:
+          - Read
+          - Write
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: block-builder
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: tempo-
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"
+```
+
+The KafkaUser and the Tempo client both read the `tempo-kafka-secret` Secret in their own namespace. Create it with the same random password in `kafka` and `tempo` (in Pi Cluster these are synced from Vault path `kafka/tempo` by External Secrets):
+
+```shell
+kubectl -n kafka create secret generic tempo-kafka-secret \
+  --from-literal=username=tempo --from-literal=password='<tempo_password>'
+kubectl -n tempo create secret generic tempo-kafka-secret \
+  --from-literal=username=tempo --from-literal=password='<tempo_password>'
+```
+
+Apply the `KafkaTopic` and `KafkaUser` manifests:
+
+```shell
+kubectl apply -f tempo-traces-topic.yaml
+kubectl apply -f tempo-kafka-user.yaml
+kubectl -n kafka get kafkatopic tempo-traces kafkauser tempo
+```
+
+{{site.data.alerts.note}}
+Pi Cluster manages these manifests in `kubernetes/platform/tempo/config/`; the dev overlay uses `replicas: 1` and `min.insync.replicas: "1"` for the single-broker dev Kafka.
+{{site.data.alerts.end}}
+
 ## Tempo Installation
 
 Installation from the Helm chart `tempo-distributed` (from `grafana-community/helm-charts`), which ships Tempo 3.x. Pi Cluster deploys it using the `tempo-distributed` chart in microservices mode with Kafka ingest and S3 storage.
@@ -128,113 +230,13 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
   ```shell
   kubectl create namespace tempo
   ```
-- Step 4: Create the Kafka topic, the Tempo KafkaUser (SCRAM-SHA-512 + ACLs) and the SCRAM credentials.
-
-  Tempo 3.x writes traces to Kafka. Create the topic with one partition (matching one block-builder and one live-store replica):
-
-  ```yaml
-  apiVersion: kafka.strimzi.io/v1
-  kind: KafkaTopic
-  metadata:
-    name: tempo-traces
-    namespace: kafka
-    labels:
-      strimzi.io/cluster: cluster
-  spec:
-    topicName: tempo-traces
-    partitions: 1
-    replicas: 3
-    config:
-      cleanup.policy: delete
-      retention.ms: "86400000"
-      max.message.bytes: "16000000"
-      min.insync.replicas: "2"
-  ```
-
-  Create the `tempo` KafkaUser with SCRAM-SHA-512 authentication and ACLs for the `tempo-traces` topic, the `block-builder` consumer group and `tempo-` group prefix, and cluster `Describe`/`IdempotentWrite`:
-
-  ```yaml
-  apiVersion: kafka.strimzi.io/v1
-  kind: KafkaUser
-  metadata:
-    name: tempo
-    namespace: kafka
-    labels:
-      strimzi.io/cluster: cluster
-  spec:
-    authentication:
-      type: scram-sha-512
-      password:
-        valueFrom:
-          secretKeyRef:
-            name: tempo-kafka-secret
-            key: password
-    authorization:
-      type: simple
-      acls:
-        - resource:
-            type: cluster
-            name: kafka-cluster
-            patternType: literal
-          operations:
-            - Describe
-            - IdempotentWrite
-          host: "*"
-        - resource:
-            type: topic
-            name: tempo-traces
-            patternType: literal
-          operations:
-            - Read
-            - Write
-            - Describe
-          host: "*"
-        - resource:
-            type: group
-            name: block-builder
-            patternType: literal
-          operations:
-            - Read
-            - Describe
-          host: "*"
-        - resource:
-            type: group
-            name: tempo-
-            patternType: prefix
-          operations:
-            - Read
-            - Describe
-          host: "*"
-  ```
-
-  The KafkaUser and the Tempo client both read the `tempo-kafka-secret` Secret in their own namespace. Create it with the same random password in `kafka` and `tempo` (in Pi Cluster these are synced from Vault path `kafka/tempo` by External Secrets):
-
-  ```shell
-  kubectl -n kafka create secret generic tempo-kafka-secret \
-    --from-literal=username=tempo --from-literal=password='<tempo_password>'
-  kubectl -n tempo create secret generic tempo-kafka-secret \
-    --from-literal=username=tempo --from-literal=password='<tempo_password>'
-  ```
-
-  Apply the `KafkaTopic` and `KafkaUser` manifests:
-
-  ```shell
-  kubectl apply -f tempo-traces-topic.yaml
-  kubectl apply -f tempo-kafka-user.yaml
-  kubectl -n kafka get kafkatopic tempo-traces kafkauser tempo
-  ```
-
-  {{site.data.alerts.note}}
-  Pi Cluster manages these manifests in `kubernetes/platform/tempo/config/`; the dev overlay uses `replicas: 1` and `min.insync.replicas: "1"` for the single-broker dev Kafka.
-  {{site.data.alerts.end}}
-
-- Step 5: If the cluster runs Istio ambient with strict mTLS in the `kafka` namespace (as Pi Cluster does), enroll the `tempo` namespace so ztunnel encrypts the Kafka connection:
+- Step 4: If the cluster runs Istio ambient with strict mTLS in the `kafka` namespace (as Pi Cluster does), enroll the `tempo` namespace so ztunnel encrypts the Kafka connection:
 
   ```shell
   kubectl label namespace tempo istio.io/dataplane-mode=ambient
   ```
 
-- Step 6: Create the file `tempo-values.yml`:
+- Step 5: Create the file `tempo-values.yml`:
 
   ```yml
   tempo:
@@ -316,11 +318,11 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
   - Enables trace ingestion of OTLP, Jaeger and Zipkin protocols.
   - Enables Tempo search streaming for Grafana (`streamOverHTTPEnabled: true`).
 
-- Step 7: Install Tempo in the `tempo` namespace:
+- Step 6: Install Tempo in the `tempo` namespace:
   ```shell
   helm install tempo grafana-community/tempo-distributed --version 4.4.1 -f tempo-values.yml --namespace tempo
   ```
-- Step 8: Check the status of the Tempo pods:
+- Step 7: Check the status of the Tempo pods:
   ```shell
   kubectl get pods -l app.kubernetes.io/name=tempo -n tempo
   ```
