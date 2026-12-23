@@ -114,21 +114,129 @@ Where `user_policy.json`, contains the following AWS access policies definition:
 
 ## Tempo Installation
 
-Pi Cluster deploys Tempo with Flux (see [GitOps installation](#gitops-installation)). The equivalent manual installation uses the `grafana-community/helm-charts` repository, where `tempo-distributed` ships Tempo 3.x:
+Installation from the Helm chart `tempo-distributed` (from `grafana-community/helm-charts`), which ships Tempo 3.x. Pi Cluster deploys it using the `tempo-distributed` chart in microservices mode with Kafka ingest and S3 storage.
 
-- Step 1: Add the Helm repository:
+- Step 1: Add the Grafana community Helm repository:
   ```shell
   helm repo add grafana-community https://grafana-community.github.io/helm-charts
+  ```
+- Step 2: Fetch the latest charts from the repository:
+  ```shell
   helm repo update
   ```
-- Step 2: Create the namespace:
+- Step 3: Create the `tempo` namespace:
   ```shell
   kubectl create namespace tempo
   ```
-- Step 3: Create the `tempo-traces` KafkaTopic and the `tempo` KafkaUser (SCRAM-SHA-512 + ACLs) in the `kafka` namespace. The cluster manifests live in `kubernetes/platform/tempo/config/`; a topic with one partition matches one block-builder and one live-store replica.
-- Step 4: Create `tempo-values.yml`:
+- Step 4: Create the Kafka topic, the Tempo KafkaUser (SCRAM-SHA-512 + ACLs) and the SCRAM credentials.
+
+  Tempo 3.x writes traces to Kafka. Create the topic with one partition (matching one block-builder and one live-store replica):
 
   ```yaml
+  apiVersion: kafka.strimzi.io/v1
+  kind: KafkaTopic
+  metadata:
+    name: tempo-traces
+    namespace: kafka
+    labels:
+      strimzi.io/cluster: cluster
+  spec:
+    topicName: tempo-traces
+    partitions: 1
+    replicas: 3
+    config:
+      cleanup.policy: delete
+      retention.ms: "86400000"
+      max.message.bytes: "16000000"
+      min.insync.replicas: "2"
+  ```
+
+  Create the `tempo` KafkaUser with SCRAM-SHA-512 authentication and ACLs for the `tempo-traces` topic, the `block-builder` consumer group and `tempo-` group prefix, and cluster `Describe`/`IdempotentWrite`:
+
+  ```yaml
+  apiVersion: kafka.strimzi.io/v1
+  kind: KafkaUser
+  metadata:
+    name: tempo
+    namespace: kafka
+    labels:
+      strimzi.io/cluster: cluster
+  spec:
+    authentication:
+      type: scram-sha-512
+      password:
+        valueFrom:
+          secretKeyRef:
+            name: tempo-kafka-secret
+            key: password
+    authorization:
+      type: simple
+      acls:
+        - resource:
+            type: cluster
+            name: kafka-cluster
+            patternType: literal
+          operations:
+            - Describe
+            - IdempotentWrite
+          host: "*"
+        - resource:
+            type: topic
+            name: tempo-traces
+            patternType: literal
+          operations:
+            - Read
+            - Write
+            - Describe
+          host: "*"
+        - resource:
+            type: group
+            name: block-builder
+            patternType: literal
+          operations:
+            - Read
+            - Describe
+          host: "*"
+        - resource:
+            type: group
+            name: tempo-
+            patternType: prefix
+          operations:
+            - Read
+            - Describe
+          host: "*"
+  ```
+
+  The KafkaUser and the Tempo client both read the `tempo-kafka-secret` Secret in their own namespace. Create it with the same random password in `kafka` and `tempo` (in Pi Cluster these are synced from Vault path `kafka/tempo` by External Secrets):
+
+  ```shell
+  kubectl -n kafka create secret generic tempo-kafka-secret \
+    --from-literal=username=tempo --from-literal=password='<tempo_password>'
+  kubectl -n tempo create secret generic tempo-kafka-secret \
+    --from-literal=username=tempo --from-literal=password='<tempo_password>'
+  ```
+
+  Apply the `KafkaTopic` and `KafkaUser` manifests:
+
+  ```shell
+  kubectl apply -f tempo-traces-topic.yaml
+  kubectl apply -f tempo-kafka-user.yaml
+  kubectl -n kafka get kafkatopic tempo-traces kafkauser tempo
+  ```
+
+  {{site.data.alerts.note}}
+  Pi Cluster manages these manifests in `kubernetes/platform/tempo/config/`; the dev overlay uses `replicas: 1` and `min.insync.replicas: "1"` for the single-broker dev Kafka.
+  {{site.data.alerts.end}}
+
+- Step 5: If the cluster runs Istio ambient with strict mTLS in the `kafka` namespace (as Pi Cluster does), enroll the `tempo` namespace so ztunnel encrypts the Kafka connection:
+
+  ```shell
+  kubectl label namespace tempo istio.io/dataplane-mode=ambient
+  ```
+
+- Step 6: Create the file `tempo-values.yml`:
+
+  ```yml
   tempo:
     image:
       tag: "3.1.1"
@@ -177,10 +285,10 @@ Pi Cluster deploys Tempo with Flux (see [GitOps installation](#gitops-installati
         version: vParquet4
       s3:
         bucket: k3s-tempo
-        endpoint: "${S3_SERVER}:9091"
+        endpoint: <s3_endpoint>
         region: eu-west-1
-        access_key: $${S3_ACCESS_KEY_ID}
-        secret_key: $${S3_SECRET_ACCESS_KEY}
+        access_key: <s3_tempo_user>
+        secret_key: <s3_tempo_key>
         insecure: false
 
   # One Kafka partition: block-builder and live-store replicas must match the partition count
@@ -208,11 +316,11 @@ Pi Cluster deploys Tempo with Flux (see [GitOps installation](#gitops-installati
   - Enables trace ingestion of OTLP, Jaeger and Zipkin protocols.
   - Enables Tempo search streaming for Grafana (`streamOverHTTPEnabled: true`).
 
-- Step 5: Install Tempo in the `tempo` namespace:
+- Step 7: Install Tempo in the `tempo` namespace:
   ```shell
   helm install tempo grafana-community/tempo-distributed --version 4.4.1 -f tempo-values.yml --namespace tempo
   ```
-- Step 6: Check the Tempo pods:
+- Step 8: Check the status of the Tempo pods:
   ```shell
   kubectl get pods -l app.kubernetes.io/name=tempo -n tempo
   ```
@@ -221,7 +329,123 @@ Pi Cluster deploys Tempo with Flux (see [GitOps installation](#gitops-installati
 
 As an alternative, for GitOps deployments, instead of hardcoding S3 credentials within Helm chart values, an ExternalSecret can be configured leveraging [Tempo's capability of using environment variables in config file](https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration).
 
-Pi Cluster keeps the Tempo manifests under `kubernetes/platform/tempo/`:
+The following secrets need to be created (synced from Vault in Pi Cluster: `s3/tempo` and `kafka/tempo`):
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tempo-s3-secret
+  namespace: tempo
+type: Opaque
+data:
+  S3_ACCESS_KEY_ID: < s3_tempo_user | b64encode >
+  S3_SECRET_ACCESS_KEY: < s3_tempo_key | b64encode >
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tempo-kafka-secret
+  namespace: tempo
+type: Opaque
+data:
+  username: < tempo | b64encode >
+  password: < tempo_password | b64encode >
+```
+
+And the following Helm values have to be provided:
+
+```yml
+tempo:
+  image:
+    tag: "3.1.1"
+
+streamOverHTTPEnabled: true
+
+# Enable trace ingestion
+traces:
+  otlp:
+    grpc:
+      enabled: true
+    http:
+      enabled: true
+  zipkin:
+    enabled: true
+  jaeger:
+    thriftCompact:
+      enabled: true
+    thriftHttp:
+      enabled: true
+
+# Configure distributor
+distributor:
+  config:
+    log_received_spans:
+      enabled: true
+
+# Kafka ingest path (Tempo 3.x microservices mode)
+ingest:
+  kafka:
+    address: cluster-kafka-bootstrap.kafka.svc.cluster.local:9092
+    topic: tempo-traces
+    auto_create_topic_enabled: false
+    auto_create_topic_default_partitions: 1
+    sasl:
+      mechanism: SCRAM-SHA-512
+      existingSecret: tempo-kafka-secret
+      usernameKey: username
+      passwordKey: password
+
+# Configure S3 backend and pin the block format so Tempo 2.9 can still read it on rollback
+storage:
+  trace:
+    backend: s3
+    block:
+      version: vParquet4
+    s3:
+      bucket: k3s-tempo
+      endpoint: "${S3_SERVER}:9091"
+      region: eu-west-1
+      access_key: $${S3_ACCESS_KEY_ID}
+      secret_key: $${S3_SECRET_ACCESS_KEY}
+      insecure: false
+
+# Every Tempo component expands the S3 credentials from the environment
+defaults:
+  extraArgs:
+    - '-config.expand-env=true'
+  extraEnv:
+    - name: S3_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: tempo-s3-secret
+          key: S3_ACCESS_KEY_ID
+    - name: S3_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: tempo-s3-secret
+          key: S3_SECRET_ACCESS_KEY
+
+backendScheduler:
+  enabled: true
+backendWorker:
+  replicas: 1
+blockBuilder:
+  enabled: true
+  replicas: 1
+liveStore:
+  enabled: true
+  replicas: 1
+
+metricsGenerator:
+  enabled: false
+```
+
+{{site.data.alerts.note}}
+The S3 placeholders are written as `$${...}` so Flux post-build variable substitution leaves `${...}` for Tempo's `-config.expand-env=true`; the chart injects `GOMEMLIMIT` from each component's memory limit.
+{{site.data.alerts.end}}
+
+Pi Cluster manages the resources under `kubernetes/platform/tempo/`:
 
 ```text
 kubernetes/platform/tempo/
@@ -243,24 +467,7 @@ kubernetes/platform/tempo/
 - `terraform/vault/resources/secrets/kafka.json` defines the `kafka/tempo` Vault secret; `make configure-vault` creates it before the credentials can sync.
 - `components/kafka` syncs the SCRAM username/password into the `tempo` namespace; `config/base/kafka-topic.yaml` and `config/base/kafka-user.yaml` manage the topic and the KafkaUser in the `kafka` namespace.
 - `tempo-config` Flux Kustomization depends on `kafka-cluster-app` and `external-secrets-config`; `tempo-app` depends on `external-secrets-config`, `longhorn-app`, `kafka-cluster-app` and `tempo-config`.
-- Prod values set `defaults.extraArgs: ['-config.expand-env=true']` and `defaults.extraEnv` (S3 credentials) once for every Tempo component; S3 placeholders are written as `$${...}` so Flux post-build substitution leaves `${...}` for Tempo's env expansion. The chart injects `GOMEMLIMIT` from each component's memory limit.
 - The `tempo` namespace is labelled `istio.io/dataplane-mode: ambient` in prod so ztunnel encrypts the Kafka connection to the STRICT `kafka` namespace; dev does not enable Istio.
-
-The S3 secret synced by External Secrets has this shape:
-
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: tempo-s3-secret
-  namespace: tempo
-type: Opaque
-data:
-  S3_ACCESS_KEY_ID: < s3_tempo_user | b64encode >
-  S3_SECRET_ACCESS_KEY: < s3_tempo_key | b64encode >
-```
-
-The Kafka SCRAM secret (`tempo-kafka-secret`) carries `username` and `password`, consumed by the `KafkaUser` and passed to Tempo with `-ingest.sasl-username`/`-ingest.sasl-password` (chart `ingest.kafka.sasl.existingSecret`).
 
 
 ## Tempo Configuration
