@@ -78,8 +78,8 @@ queryFrontend:
       memory: 256Mi
 
 # Backend scheduler replaces the Tempo 2.x compactor. Bound a single compaction
-# job: the OOM was driven by the largest trace (vParquet4 row expansion), so
-# keep the job small enough to finish.
+# job: the OOM was driven by the largest trace (row expansion), so keep the
+# job small enough to finish.
 backendScheduler:
   enabled: true
   config:
@@ -107,7 +107,7 @@ backendWorker:
       cpu: 200m
       memory: 512Mi
 
-# Block-builder consumes spans from Kafka and writes vParquet4 blocks to S3.
+# Block-builder consumes spans from Kafka and writes vParquet5 blocks to S3.
 # One replica per Kafka partition (the topic has one partition).
 blockBuilder:
   enabled: true

@@ -409,9 +409,11 @@ Verify:
 
 Rollback (back to Tempo 2.x):
 
-The migration pins `storage.trace.block.version: vParquet4` so Tempo 2.9 can read blocks written by
-3.x. Kafka credentials/topic and the ambient namespace label can remain while 2.x runs; 2.x does not
-use Kafka.
+Tempo 3.1 writes `vParquet5` blocks (`storage.trace.block.version: vParquet5`). Tempo 2.x can read
+blocks written before that switch (`vParquet4` and older) but **cannot read `vParquet5` blocks**:
+traces ingested after the `vParquet5` switch (and before reverting to 2.x) are not queryable after a
+rollback. Kafka credentials/topic and the ambient namespace label can remain while 2.x runs; 2.x does
+not use Kafka.
 
 1. Suspend the HelmRelease so Flux does not fight the rollout: `flux --context picluster-prod
    suspend hr tempo -n tempo`.

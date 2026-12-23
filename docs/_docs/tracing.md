@@ -27,7 +27,7 @@ Tempo runs in microservices mode using `tempo-distributed` chart **4.4.1** (Temp
 
 - **Distributor**: receives traces (OTLP gRPC/HTTP, Jaeger, Zipkin) and writes them to Kafka.
 - **Kafka (Strimzi)**: durable queue for trace data between the distributor and its consumers (block-builder, live-store and optionally the metrics-generator). Microservices mode requires a Kafka-compatible broker; see [Configure Kafka](#configure-kafka).
-- **Block-builder**: consumes Kafka and writes **vParquet4** blocks with replication factor 1 to the S3 backend.
+- **Block-builder**: consumes Kafka and writes **vParquet5** blocks with replication factor 1 to the S3 backend.
 - **Live-store**: consumes Kafka and serves recent-data queries (typically the last 30–60 minutes).
 - **Backend-scheduler** and **Backend-worker**: schedule and run block compaction and retention jobs, replacing the 2.x compactor.
 - **Query-frontend** and **Querier**: query API; the querier reads recent traces from live-stores and historical blocks from S3.
@@ -35,7 +35,7 @@ Tempo runs in microservices mode using `tempo-distributed` chart **4.4.1** (Temp
 
 Ingester and compactor components from Tempo 2.x no longer exist, and scalable monolithic (SSB) mode was removed. All Tempo components are part of the same binary and can run in monolithic mode (single process, no Kafka) or microservices mode (one process per component, Kafka required); Pi Cluster uses microservices mode.
 
-The block format is pinned to `vParquet4` (`storage.trace.block.version`) instead of Tempo 3.1's default `vParquet5`, so a rollback to Tempo 2.9 can still read blocks written after the migration.
+The block format is `vParquet5` (`storage.trace.block.version`), the Tempo 3.1 default. Existing `vParquet4` blocks remain readable; blocks written as `vParquet5` cannot be read by Tempo 2.x.
 
 Further details: [Tempo architecture](https://grafana.com/docs/tempo/latest/introduction/architecture/) and [Migrate from Tempo 2.x to 3.0](https://grafana.com/docs/tempo/latest/set-up-for-tracing/setup-tempo/migrate-to-3/).
 
@@ -273,12 +273,12 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
         usernameKey: username
         passwordKey: password
 
-  # Configure S3 backend and pin the block format so Tempo 2.9 can still read it on rollback
+  # Configure S3 backend and block format (Tempo 3.1 default)
   storage:
     trace:
       backend: s3
       block:
-        version: vParquet4
+        version: vParquet5
       s3:
         bucket: k3s-tempo
         endpoint: <s3_endpoint>
@@ -309,7 +309,7 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
   This configuration:
 
   - Enables the Kafka ingest path and SCRAM authentication.
-  - Enables S3 as storage backend and pins the `vParquet4` block format.
+  - Enables S3 as storage backend and uses the `vParquet5` block format.
   - Sets one block-builder and one live-store replica to match the single `tempo-traces` partition.
   - Enables trace ingestion of OTLP, Jaeger and Zipkin protocols.
   - Enables Tempo search streaming for Grafana (`streamOverHTTPEnabled: true`).
@@ -395,7 +395,7 @@ storage:
   trace:
     backend: s3
     block:
-      version: vParquet4
+      version: vParquet5
     s3:
       bucket: k3s-tempo
       endpoint: "${S3_SERVER}:9091"
@@ -446,7 +446,7 @@ kubernetes/platform/tempo/
 ├── app/
 │   ├── base/
 │   │   ├── helm.yaml          # HelmRelease (chart 4.4.1) + HelmRepository grafana-community
-│   │   └── values.yaml        # shared values: Kafka ingest, SCRAM, vParquet4, receivers (image tag follows chart appVersion)
+│   │   └── values.yaml        # shared values: Kafka ingest, SCRAM, vParquet5, receivers (image tag follows chart appVersion)
 │   ├── overlays/dev/          # local storage, single replicas
 │   ├── overlays/prod/         # S3 backend, resources, memcached sizing, S3 env
 │   └── components/
