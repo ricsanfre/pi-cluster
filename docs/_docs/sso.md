@@ -2,7 +2,7 @@
 title: Identity Access Management with Keycloak
 permalink: /docs/sso/
 description: How to configure Identity Access Management (IAM) based on Keycloak for our Pi Kubernetes cluster. IAM provides centralized authentication and Single-Sign On (SSO) capabilities for the applications running in the cluster. Keycloak is an open-source Identity Access Management solution, providing centralized authentication and authorization services based on standard protocols and provides support for OpenID Connect, OAuth 2.0, and SAML.
-last_modified_at: "22-12-2026"
+last_modified_at: "23-12-2026"
 ---
 
 Centralized authentication and Single-Sign On can be implemented using [Keycloak](https://www.keycloak.org/).
@@ -271,7 +271,8 @@ The following creates a Keycloak server with the following options
 -   Initial admin bootstrapping (`bootstrapAdmin`) from an external secret
 -   Enabling HTTP endpoint (`http.httpEnabled`) and not configuring HTTPs. Keycloak runs behind Envoy Gateway, which terminates TLS sessions.
 -   Disable creation of Keycloak-managed Ingress resource (`ingress.enabled`). External exposure is configured separately with a Gateway API `HTTPRoute`.
--   Keyclaok cluster of two instances (`instances`)
+-   Keycloak cluster of two instances (`instances`), spread across different worker nodes with a
+    required pod anti-affinity (`scheduling.affinity.podAntiAffinity`)
 
 and bootstrapping temporal admin user account
 
@@ -316,6 +317,27 @@ spec:
   # External exposure is configured separately with a Gateway API HTTPRoute.
   ingress:
     enabled: false
+```
+
+The two instances must run on different worker nodes. The Keycloak operator's default topology
+spread constraint uses `whenUnsatisfiable: ScheduleAnyway`, so both replicas can be scheduled on the
+same node; the cluster descheduler (`RemoveDuplicates`) then evicts one replica every ~35 minutes
+and the StatefulSet re-creates it on the same node, causing a restart loop. The Keycloak CR sets a
+required pod anti-affinity on `kubernetes.io/hostname` to prevent co-location:
+
+```yaml
+spec:
+  scheduling:
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: keycloak
+                app.kubernetes.io/component: server
+                app.kubernetes.io/instance: keycloak
+                app.kubernetes.io/managed-by: keycloak-operator
+            topologyKey: kubernetes.io/hostname
 ```
 
 

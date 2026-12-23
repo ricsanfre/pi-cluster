@@ -46,6 +46,22 @@ spec:
     limits:
       cpu: 2000m
       memory: "1200Mi"
+  # Spread the two instances across different nodes. The operator's default
+  # topology spread constraint is only ScheduleAnyway, so both replicas can
+  # land on the same worker; the descheduler RemoveDuplicates plugin then
+  # evicts one every ~35 min and the StatefulSet re-creates it on the same
+  # node (restart loop). Required anti-affinity prevents co-location.
+  scheduling:
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: keycloak
+                app.kubernetes.io/component: server
+                app.kubernetes.io/instance: keycloak
+                app.kubernetes.io/managed-by: keycloak-operator
+            topologyKey: kubernetes.io/hostname
   # Additional Options
   additionalOptions:
     # Enable health check endpoints (/health, /health/ready, /health/live)
