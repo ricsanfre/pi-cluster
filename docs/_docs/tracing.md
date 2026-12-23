@@ -237,10 +237,6 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
 - Step 5: Create the file `tempo-values.yml`:
 
   ```yml
-  tempo:
-    image:
-      tag: "3.1.1"
-
   streamOverHTTPEnabled: true
 
   # Enable trace ingestion
@@ -308,6 +304,8 @@ Installation from the Helm chart `tempo-distributed` (from `grafana-community/he
     enabled: false
   ```
 
+  The image tag is omitted: the chart defaults it to its `appVersion` (`3.1.1` for chart `4.4.1`), and the mixin pin must match that version.
+
   This configuration:
 
   - Enables the Kafka ingest path and SCRAM authentication.
@@ -356,10 +354,6 @@ data:
 And the following Helm values have to be provided:
 
 ```yml
-tempo:
-  image:
-    tag: "3.1.1"
-
 streamOverHTTPEnabled: true
 
 # Enable trace ingestion
@@ -452,7 +446,7 @@ kubernetes/platform/tempo/
 ├── app/
 │   ├── base/
 │   │   ├── helm.yaml          # HelmRelease (chart 4.4.1) + HelmRepository grafana-community
-│   │   └── values.yaml        # shared values: Kafka ingest, SCRAM, vParquet4, receivers
+│   │   └── values.yaml        # shared values: Kafka ingest, SCRAM, vParquet4, receivers (image tag follows chart appVersion)
 │   ├── overlays/dev/          # local storage, single replicas
 │   ├── overlays/prod/         # S3 backend, resources, memcached sizing, S3 env
 │   └── components/

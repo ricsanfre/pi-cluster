@@ -12,12 +12,14 @@ on:
   pull_request:
     paths:
       - 'kubernetes/platform/tempo/app/components/monitoring/**'
+      - 'kubernetes/platform/tempo/app/base/helm.yaml'
       - '.github/workflows/tempo-mixins.yml'
   push:
     branches:
       - master
     paths:
       - 'kubernetes/platform/tempo/app/components/monitoring/**'
+      - 'kubernetes/platform/tempo/app/base/helm.yaml'
       - '.github/workflows/tempo-mixins.yml'
 
 jobs:
@@ -40,3 +42,16 @@ jobs:
             echo "::error::Tempo dashboards or rules are stale. Run 'make tempo-mixins' in kubernetes/platform/tempo/app/components/monitoring/build and commit the result."
             exit 1
           fi
+
+      - name: Check the mixin pin matches the deployed chart appVersion.
+        run: |
+          chart_version="$(awk '/^[[:space:]]+version:/ {print $2; exit}' kubernetes/platform/tempo/app/base/helm.yaml)"
+          pin_version="$(sed -n 's/^TEMPO_VERSION=//p' kubernetes/platform/tempo/app/components/monitoring/build/src/pin.env)"
+          chart_yaml="$(mktemp)"
+          curl -fsSL "https://raw.githubusercontent.com/grafana-community/helm-charts/tempo-distributed-${chart_version}/charts/tempo-distributed/Chart.yaml" -o "$chart_yaml"
+          app_version="$(awk '/^appVersion:/ {gsub(/"/, "", $2); print $2; exit}' "$chart_yaml")"
+          if [ "v${app_version}" != "${pin_version}" ]; then
+            echo "::error::TEMPO_VERSION (${pin_version}) does not match tempo-distributed ${chart_version} appVersion (v${app_version}). Keep the mixin pin equal to the chart appVersion before merging."
+            exit 1
+          fi
+          echo "Tempo mixin pin ${pin_version} matches tempo-distributed ${chart_version} appVersion."
