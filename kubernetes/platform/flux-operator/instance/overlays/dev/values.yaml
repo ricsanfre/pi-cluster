@@ -3,7 +3,8 @@ instance:
   sync:
     kind: GitRepository
     url: https://github.com/ricsanfre/pi-cluster
-    ref: refs/heads/master
+    # Temporary: dev branch validation of the Tempo 3.x POC (revert to master).
+    ref: refs/heads/test/tempo-3x-dev-poc
     path: kubernetes/clusters/dev
     interval: 1h
     # /test/ is intentionally NOT ignored: POC manifests created by
