@@ -1,0 +1,22 @@
+# Strimzi KafkaTopic for Tempo trace ingest (Tempo 3.x).
+#
+# One topic carries all tenants' spans. One partition matches the single
+# live-store/block-builder replica in both environments (the chart requires
+# replicas to equal the partition count; the trace ingest rate is ~15 KB/s).
+# Retention is 24h: well above the live-store replay window and the maximum
+# expected block-builder outage, while staying small (a few GB with RF3).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tempo-traces
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  topicName: tempo-traces
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: delete
+    retention.ms: "86400000"
+    max.message.bytes: "16000000"
+    min.insync.replicas: "2"

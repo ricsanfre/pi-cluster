@@ -1,0 +1,59 @@
+# Strimzi KafkaUser for Tempo (SCRAM-SHA-512).
+#
+# One identity for every Tempo component: distributors write to the topic,
+# block-builders and live-stores read it, and all of them commit consumer
+# offsets. The block-builder uses the fixed consumer group `block-builder`
+# (hard-coded upstream). Live-store strips the numeric suffix from its instance
+# ID, so its group is `tempo-live-store`; the metrics-generator, if enabled,
+# uses a `tempo-` group as well.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: tempo
+  labels:
+    strimzi.io/cluster: cluster
+spec:
+  authentication:
+    type: scram-sha-512
+    password:
+      valueFrom:
+        secretKeyRef:
+          name: tempo-kafka-secret
+          key: password
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: cluster
+          name: kafka-cluster
+          patternType: literal
+        operations:
+          - Describe
+          # Tempo's producer uses acks=all with idempotent writes.
+          - IdempotentWrite
+        host: "*"
+      - resource:
+          type: topic
+          name: tempo-traces
+          patternType: literal
+        operations:
+          - Read
+          - Write
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: block-builder
+          patternType: literal
+        operations:
+          - Read
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: tempo-
+          patternType: prefix
+        operations:
+          - Read
+          - Describe
+        host: "*"

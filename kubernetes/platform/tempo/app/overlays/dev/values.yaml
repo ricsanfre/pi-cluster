@@ -1,33 +1,46 @@
 # tempo helm values (dev overlay)
 #
-# Keep the distributed chart (it is what the repo already pins) but scale every
-# component to one replica and use local filesystem storage. No S3/External
-# Secrets, so the tracing profile does not require the secrets profile.
+# Keep the distributed chart and scale every Tempo component to one replica.
+# One Kafka partition (see kubernetes/platform/tempo/config) means one
+# live-store and one block-builder, as the chart requires replicas to match the
+# partition count. Local filesystem storage, no S3/External Secrets.
 
 storage:
   trace:
     backend: local
-    local:
-      path: /var/tempo/traces
-    wal:
-      path: /var/tempo/wal
+
+defaults:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
 
 distributor:
-  replicas: 1
-ingester:
   replicas: 1
 querier:
   replicas: 1
 queryFrontend:
   replicas: 1
-compactor:
+backendScheduler:
+  enabled: true
+backendWorker:
   replicas: 1
+blockBuilder:
+  enabled: true
+  replicas: 1
+liveStore:
+  enabled: true
+  replicas: 1
+  config:
+    # On an empty topic there is no Kafka high-water mark to compare against,
+    # so a fresh live-store waits readiness_max_wait (30m default) before it
+    # reports ready. Keep the dev rollout from stalling that long.
+    readiness_max_wait: 2m
 metricsGenerator:
   enabled: false
-
-resources:
-  requests:
-    cpu: 50m
-    memory: 128Mi
-  limits:
-    memory: 256Mi
+memcached:
+  enabled: false
+cache:
+  caches: []

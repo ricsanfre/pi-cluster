@@ -1,23 +1,12 @@
 # tempo helm values (prod overlay)
 #
-# Distributed deployment backed by RustFS (S3).
+# Distributed deployment backed by RustFS (S3) with Kafka ingest (Tempo 3.x).
 
-# Probe tuning shared by every tempo component.
-#
-# The ingester is killed by its own liveness probe while it replays the WAL: the
-# pod saturates its 500m CPU limit, /ready does not answer within 5s, and the
-# container restarts into another replay. The probe values below are the chart
-# defaults (tempo-distributed 1.61.3) with the timeouts relaxed; they apply to
-# compactor, distributor, ingester, querier and query-frontend. Size the limits
-# separately once the kill loop is broken.
+# The chart default liveness probe calls /status/version, which answers as soon
+# as the HTTP server is up; /ready would restart a live-store that is replaying
+# its WAL or a query-frontend with no querier connected. Only the readiness
+# probe needs relaxing for the slower Pi nodes.
 tempo:
-  livenessProbe:
-    httpGet:
-      path: /ready
-      port: http-metrics
-    initialDelaySeconds: 60
-    timeoutSeconds: 15
-    failureThreshold: 5
   readinessProbe:
     httpGet:
       path: /ready
@@ -25,6 +14,23 @@ tempo:
     initialDelaySeconds: 30
     timeoutSeconds: 5
     failureThreshold: 5
+
+# Every component expands the S3 credentials from the environment, and the
+# chart injects GOMEMLIMIT from each component's memory limit.
+defaults:
+  extraArgs:
+    - '-config.expand-env=true'
+  extraEnv:
+    - name: S3_ACCESS_KEY_ID
+      valueFrom:
+        secretKeyRef:
+          name: tempo-s3-secret
+          key: S3_ACCESS_KEY_ID
+    - name: S3_SECRET_ACCESS_KEY
+      valueFrom:
+        secretKeyRef:
+          name: tempo-s3-secret
+          key: S3_SECRET_ACCESS_KEY
 
 # Configure S3 backend
 storage:
@@ -40,21 +46,7 @@ storage:
 
 # Configure distributor
 distributor:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
+  replicas: 1
   resources:
     requests:
       cpu: 25m
@@ -63,88 +55,9 @@ distributor:
       cpu: 200m
       memory: 256Mi
 
-# Configure ingester
-ingester:
-  replicas: 1
-  config:
-    replication_factor: 1
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-  # Block flushes are the memory spike: 2026-11-22 10:05 peak 726Mi, 2026-11-21 13:12 peak 764Mi,
-  # both against a 768Mi limit (and the 11-21 OOMKill). Headroom is 42Mi, so the limit is the first
-  # thing to raise. Memory only: node-hp-3 sits at 84% of CPU requests, so the 50m request stays.
-  resources:
-    requests:
-      cpu: 50m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 1Gi
-
-# Configure compactor
-compactor:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: GOMEMLIMIT
-      value: "400MiB"
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
-  # Bound a single compaction job. The OOM is driven by the largest trace
-  # (vParquet4 row expansion), so GOMEMLIMIT does the heavy lifting; these
-  # keep the job small enough to finish.
-  config:
-    compaction:
-      max_block_bytes: 1073741824
-      max_compaction_objects: 1000000
-  resources:
-    requests:
-      cpu: 25m
-      memory: 128Mi
-    limits:
-      cpu: 200m
-      memory: 512Mi
-
 # Configure querier
 querier:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
+  replicas: 1
   resources:
     requests:
       cpu: 25m
@@ -155,21 +68,7 @@ querier:
 
 # Configure query-frontend
 queryFrontend:
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
+  replicas: 1
   resources:
     requests:
       cpu: 25m
@@ -178,29 +77,28 @@ queryFrontend:
       cpu: 200m
       memory: 256Mi
 
-# Enable metrics-generator so TraceQL metrics queries such as rate() have a live ring.
-metricsGenerator:
+# Backend scheduler replaces the Tempo 2.x compactor. Bound a single compaction
+# job: the OOM was driven by the largest trace (vParquet4 row expansion), so
+# keep the job small enough to finish.
+backendScheduler:
   enabled: true
   config:
-    processor:
-      local_blocks:
-        filter_server_spans: false
-        flush_to_storage: true
-  # Enable environment variables in config file
-  # https://grafana.com/docs/tempo/latest/configuration/#use-environment-variables-in-the-configuration
-  extraArgs:
-    - '-config.expand-env=true'
-  extraEnv:
-    - name: S3_ACCESS_KEY_ID
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_ACCESS_KEY_ID
-    - name: S3_SECRET_ACCESS_KEY
-      valueFrom:
-        secretKeyRef:
-          name: tempo-s3-secret
-          key: S3_SECRET_ACCESS_KEY
+    provider:
+      compaction:
+        compaction:
+          max_block_bytes: 1073741824
+          max_compaction_objects: 1000000
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+# Backend workers run the compaction and retention jobs.
+backendWorker:
+  replicas: 1
   resources:
     requests:
       cpu: 25m
@@ -209,9 +107,48 @@ metricsGenerator:
       cpu: 200m
       memory: 512Mi
 
-# Activate the local-blocks processor for all tenants.
-overrides:
-  defaults:
-    metrics_generator:
-      processors:
-        - local-blocks
+# Block-builder consumes spans from Kafka and writes vParquet4 blocks to S3.
+# One replica per Kafka partition (the topic has one partition).
+blockBuilder:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 512Mi
+
+# Live-store consumes spans from Kafka and serves recent-data queries.
+# One replica per Kafka partition (the topic has one partition).
+liveStore:
+  enabled: true
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 512Mi
+
+# The metrics-generator is disabled: its only processor here was local-blocks,
+# removed in Tempo 3.0. TraceQL metrics now read the RF1 blocks written by the
+# block-builder, and span metrics come from the OTel collector spanmetrics
+# connector.
+metricsGenerator:
+  enabled: false
+
+# The chart (>= 3.24) starts memcached with -m 1024 and leaves its resources
+# unset (Tempo 2.x left it at the 64 MB built-in default). Keep the cache
+# bounded for the Pi nodes.
+memcached:
+  allocatedMemory: 256
+  maxItemMemory: 5
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      memory: 384Mi

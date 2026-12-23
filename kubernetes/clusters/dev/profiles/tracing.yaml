@@ -2,6 +2,25 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: tempo-config
+  namespace: flux-system
+spec:
+  interval: 30m
+  targetNamespace: kafka
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: kafka-cluster-app
+    - name: external-secrets-config
+  path: ./kubernetes/platform/tempo/config/overlays/dev
+  prune: true
+  wait: true
+
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: tempo-app
   namespace: flux-system
 spec:
@@ -10,6 +29,10 @@ spec:
   sourceRef:
     kind: GitRepository
     name: flux-system
+  dependsOn:
+    - name: external-secrets-config
+    - name: kafka-cluster-app
+    - name: tempo-config
   path: ./kubernetes/platform/tempo/app/overlays/dev
   prune: true
   wait: true
@@ -17,6 +40,7 @@ spec:
     substituteFrom:
       - kind: ConfigMap
         name: cluster-settings
+
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

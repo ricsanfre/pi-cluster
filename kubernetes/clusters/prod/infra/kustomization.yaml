@@ -25,6 +25,7 @@ resources:
   - otel-collector-app.yaml
   - system-upgrade-app.yaml
   - tempo-app.yaml
+  - tempo-config.yaml
   - vault-app.yaml
   - velero-app.yaml
   - kube-vip-app.yaml
