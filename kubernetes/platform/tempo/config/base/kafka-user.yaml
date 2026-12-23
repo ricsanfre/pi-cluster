@@ -2,10 +2,10 @@
 #
 # One identity for every Tempo component: distributors write to the topic,
 # block-builders and live-stores read it, and all of them commit consumer
-# offsets. With no consumer_group configured Tempo uses each pod's instance ID
-# as the group (live-store strips the numeric suffix, so groups are
-# tempo-live-store and tempo-block-builder-<ordinal>); the `tempo-` prefix
-# covers both and the metrics-generator if it is ever enabled.
+# offsets. The block-builder uses the fixed consumer group `block-builder`
+# (hard-coded upstream). Live-store strips the numeric suffix from its instance
+# ID, so its group is `tempo-live-store`; the metrics-generator, if enabled,
+# uses a `tempo-` group as well.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -39,6 +39,14 @@ spec:
         operations:
           - Read
           - Write
+          - Describe
+        host: "*"
+      - resource:
+          type: group
+          name: block-builder
+          patternType: literal
+        operations:
+          - Read
           - Describe
         host: "*"
       - resource:
