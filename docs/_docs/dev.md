@@ -125,7 +125,7 @@ resources:
 | `secrets` | External Secrets Operator | Vault (`VAULT=1`) |
 | `observability` | tuned kube-prometheus-stack + Grafana + k3s mixins + external scrape configs | — |
 | `logging` | Loki single-binary + Fluent Bit | — |
-| `tracing` | Tempo + OpenTelemetry Collector | — |
+| `tracing` | Tempo 3.x + OpenTelemetry Collector | `secrets`, `messaging` |
 | `messaging` | Strimzi, schema-registry and kafbat-ui | — |
 | `data` | MongoDB/Valkey operators + shared database resources | — |
 | `keycloak` | Keycloak + PostgreSQL + Terraform config | `cnpg`, `secrets` |
@@ -140,8 +140,10 @@ Removing a profile from the list prunes its resources on the next reconcile.
 Heavy profiles (`observability`, `messaging`, `keycloak`, `elastic`,
 `e-commerce`) should not run more than two at a time on a 16 GB laptop.
 
-Profiles that list `secrets` read credentials from the external dev Vault
-(`VAULT=1 make dev-services-up`); only `observability` is fully self-contained.
+Profiles that list `secrets` (or depend on `secrets`: `tracing`, which uses
+External Secrets for the Kafka SCRAM credentials) read them from the external
+dev Vault (`VAULT=1 make dev-services-up`); only `observability` is fully
+self-contained.
 
 `external-dns` needs the lab's BIND server reachable at `EXTERNAL_DNS_SERVER`
 (`10.0.0.11`) and the TSIG key under `bind9/ddns` in the dev Vault. It publishes

@@ -14,11 +14,13 @@ TEMPO_REPO="https://github.com/grafana/tempo.git"
 WORKDIR="/tmp/tempo"
 OUT="/out"
 
-# Dashboards this cluster ships. Left out on purpose:
-#   tempo-block-builder.json  Kafka ingest path, no Kafka backends here
+# Dashboards this cluster ships. Tempo 3.x runs block-builder and live-store, so both are included.
+# Left out on purpose:
 #   tempo-tenants.json        single-tenant deployment (overrides.defaults)
 #   tempo-backendwork.json    compaction depth, covered by writes + operational
-SHIPPED="tempo-reads tempo-writes tempo-resources tempo-operational tempo-rollout-progress"
+#   tempo-service-graph.json  needs the metrics-generator service-graphs processor (disabled;
+#                             span metrics come from the OTel collector spanmetrics connector)
+SHIPPED="tempo-reads tempo-writes tempo-resources tempo-operational tempo-rollout-progress tempo-block-builder tempo-livestore"
 
 echo "==> fetching grafana/tempo ${TEMPO_VERSION}"
 git clone --quiet --depth 1 --branch "${TEMPO_VERSION}" "${TEMPO_REPO}" "${WORKDIR}"

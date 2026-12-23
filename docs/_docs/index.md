@@ -253,7 +253,7 @@ The software used and the latest version tested of each component
 | Monitoring | Kube State Metrics | v2.21.0 | Installed with Kube Prometheus Stack |
 | Monitoring | Prometheus Elasticsearch Exporter | v1.11.0 | Helm chart version: 8.3.0 |
 | Monitoring | Grafana | 13.0.1 | Deployed with Grafana Operator. Helm chart version: 5.26.0 |
-| Tracing | Grafana Tempo | 2.10.11 | Helm chart version: 1.64.0 |
+| Tracing | Grafana Tempo | 3.1.1 | Helm chart version: 4.4.1 |
 | Backup | RustFS External (self-hosted) | 1.1.0 | RustFS CLI v0.1.40 |
 | Backup | Restic | 0.20.0 | |
 | Backup | Velero | 1.18.2 | Helm chart version: 12.2.6 |

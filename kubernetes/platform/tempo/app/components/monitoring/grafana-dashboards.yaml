@@ -1,16 +1,17 @@
-# GrafanaDashboard resources for the Tempo mixin dashboards (grafana/tempo v2.9.0).
+# GrafanaDashboard resources for the Tempo mixin dashboards (grafana/tempo v3.1.1).
 # The JSON lives in dashboards/ and is mounted into the `tempo-dashboards` ConfigMap by the
 # component's configMapGenerator (name-suffix hash disabled so these refs stay stable).
 #
-# Shipped: reads (query path RED), writes (ingest path RED + compactor), resources (CPU,
-# container memory, Go heap — the panel set that answers ingester memory questions),
-# operational (full metric dump, includes the WAL/flush panels) and rollout-progress
-# (upgrade health).
+# Shipped: reads (query path RED), writes (ingest path RED), resources (CPU, container
+# memory, Go heap), operational (full metric dump, includes WAL/flush panels), rollout-progress
+# (upgrade health), block-builder (Kafka ingest blocks and lag) and livestore (recent-data
+# tier and Kafka partition lag).
 #
 # Deliberately not shipped:
-#   tempo-block-builder  — Kafka ingest path; this cluster runs no Kafka backends.
 #   tempo-tenants        — single-tenant deployment (`overrides.defaults`).
 #   tempo-backendwork    — compaction depth; covered by writes + operational here.
+#   tempo-service-graph  — needs the metrics-generator service-graphs processor; disabled in
+#                          3.x (span metrics come from the OTel collector spanmetrics connector).
 ---
 apiVersion: grafana.integreatly.org/v1beta1
 kind: GrafanaDashboard
@@ -81,3 +82,31 @@ spec:
   configMapRef:
     name: tempo-dashboards
     key: tempo-rollout-progress.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-block-builder
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-block-builder.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tempo-livestore
+spec:
+  allowCrossNamespaceImport: true
+  folder: Tempo
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  configMapRef:
+    name: tempo-dashboards
+    key: tempo-livestore.json

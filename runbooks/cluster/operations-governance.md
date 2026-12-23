@@ -174,8 +174,7 @@ $PROM?query=fluentd_output_status_buffer_queue_length
 $PROM?query=fluentd_output_status_retry_count
 
 # Traces (restart reason distinguishes OOM from a liveness loop)
-kubectl $CTX -n tempo get pod tempo-ingester-0 \
-  -o jsonpath='{.status.containerStatuses[0].restartCount}{" "}{.status.containerStatuses[0].lastState.terminated.reason}{"\n"}'
+kubectl $CTX -n tempo get pods -o jsonpath='{range .items[*]}{.metadata.name}{" restarts="}{.status.containerStatuses[0].restartCount}{" last="}{.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}' 
 
 # SSO: OIDC discovery and the Grafana login form for client_id=grafana (realm is picluster, not homelab)
 kubectl $CTX -n keycloak get pods
@@ -236,7 +235,7 @@ Rollback:
 References:
 - `.opencode/skills/cluster-triage/SKILL.md` - sweep order and healthy signals.
 - `.opencode/skills/cluster-healthcheck/SKILL.md` - agent orchestration of this runbook.
-- `runbooks/components/observability.md` - `OBS-001`, `OBS-004`.
+- `runbooks/components/observability.md` - `OBS-001`, `OBS-004`, `OBS-005`.
 - `runbooks/cluster/nodes-capacity.md` - `CLUSTER-014`, `CLUSTER-017`, `CLUSTER-019`.
 - `operational-status/README.md` - layout and rules for the rolling status files.
 - `operational-status/<cluster>/cluster-status.md` - current state and work queue.
