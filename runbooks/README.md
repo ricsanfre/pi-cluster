@@ -35,13 +35,13 @@ If no runbook covers the situation, start from a triage runbook (`GITOPS-002`, `
 | Domain | File | Runbook IDs |
 | --- | --- | --- |
 | Keycloak | [`components/keycloak.md`](components/keycloak.md) | `KEYCLOAK-001` … `KEYCLOAK-013` |
-| Vault | [`components/vault.md`](components/vault.md) | `VAULT-001` … `VAULT-006` |
-| S3 Storage (RustFS) | [`components/s3-storage.md`](components/s3-storage.md) | `MINIO-001`, `MINIO-005` (backlog: `MINIO-002` … `MINIO-004`) |
+| Vault | [`components/vault.md`](components/vault.md) | `VAULT-001` … `VAULT-007` |
+| S3 Storage (RustFS) | [`components/s3-storage.md`](components/s3-storage.md) | `MINIO-001`, `MINIO-002`, `MINIO-005`, `MINIO-006` (backlog: `MINIO-003`, `MINIO-004`) |
 | Longhorn | [`components/longhorn.md`](components/longhorn.md) | `LONGHORN-001` |
-| Elastic and Logging | [`components/elastic-logging.md`](components/elastic-logging.md) | `ELASTIC-001` (backlog: `ELASTIC-002` … `ELASTIC-005`) |
+| Elastic and Logging | [`components/elastic-logging.md`](components/elastic-logging.md) | `ELASTIC-001`, `ELASTIC-005`, `ELASTIC-006` (backlog: `ELASTIC-002` … `ELASTIC-004`) |
 | Monitoring and Tracing | [`components/observability.md`](components/observability.md) | `OBS-001`, `OBS-002`, `OBS-004`, `OBS-005`, `OBS-006` (backlog: `OBS-003`) |
 | Service Mesh and Ingress | [`components/networking-ingress.md`](components/networking-ingress.md) | `NET-004` … `NET-008` (backlog: `NET-001` … `NET-003`) |
-| Kafka and Data Services | [`components/data-services.md`](components/data-services.md) | `VALKEY-001`, `KAFKA-003` (backlog: `KAFKA-001`, `KAFKA-002`, `MONGO-001`, `PG-001`) |
+| Kafka and Data Services | [`components/data-services.md`](components/data-services.md) | `VALKEY-001`, `VALKEY-002`, `KAFKA-003` … `KAFKA-005`, `MONGO-002` (backlog: `KAFKA-001`, `KAFKA-002`, `MONGO-001`, `PG-001`) |
 
 ## Runbook Template
 
@@ -176,14 +176,16 @@ References:
 - [`VAULT-004` Vault Auth Backend Troubleshooting (Kubernetes, AppRole)](components/vault.md#runbook-vault-004)
 - [`VAULT-005` Vault Key Rotation and Seal Migration](components/vault.md#runbook-vault-005)
 - [`VAULT-006` Vault Server Upgrade and Unseal](components/vault.md#runbook-vault-006)
+- [`VAULT-007` Vault Root Token Rotation](components/vault.md#runbook-vault-007)
 
 #### S3 Storage (RustFS)
 
 - [`MINIO-001` MinIO Service Degradation Triage](components/s3-storage.md#runbook-minio-001)
-- `MINIO-002` MinIO Credentials Rotation and Validation
+- [`MINIO-002` RustFS IAM User Key Rotation](components/s3-storage.md#runbook-minio-002)
 - `MINIO-003` MinIO Backup Target Outage and Recovery
 - `MINIO-004` MinIO Bucket Policy Audit and Restore
 - [`MINIO-005` MinIO (RustFS) Upgrade and Rollback](components/s3-storage.md#runbook-minio-005)
+- [`MINIO-006` RustFS Root Credential Rotation](components/s3-storage.md#runbook-minio-006)
 
 #### Longhorn
 
@@ -196,6 +198,7 @@ References:
 - `ELASTIC-003` Fluent Bit and Fluentd Ingestion Failure
 - `ELASTIC-004` ILM and Index Template Drift Recovery
 - `ELASTIC-005` [Elastic Stack Upgrade and Rollback](components/elastic-logging.md#runbook-elastic-005) — version pairing rules, measured window, no in-place downgrade
+- [`ELASTIC-006` Elasticsearch Native-Realm User Password Rotation](components/elastic-logging.md#runbook-elastic-006)
 
 #### Monitoring and Tracing
 
@@ -209,7 +212,11 @@ References:
 #### Kafka and Data Services
 
 - [`VALKEY-001` Valkey Cluster Stuck in Reconciling (Stale Node IPs)](components/data-services.md#runbook-valkey-001)
+- [`VALKEY-002` Valkey ACL User Password Rotation](components/data-services.md#runbook-valkey-002)
 - [`KAFKA-003` Schema Registry Major Upgrade and Rollback](components/data-services.md#runbook-kafka-003)
+- [`KAFKA-004` KafkaUser SCRAM Password Rotation](components/data-services.md#runbook-kafka-004)
+- [`KAFKA-005` Schema Registry REST Basic-Auth Password Rotation](components/data-services.md#runbook-kafka-005)
+- [`MONGO-002` MongoDB Community User Password Rotation](components/data-services.md#runbook-mongo-002)
 - `KAFKA-001` Kafka Broker Outage and Partition Recovery
 - `KAFKA-002` Kafka Auth and ACL Drift Recovery
 - `MONGO-001` MongoDB Operator Failover and Restore
