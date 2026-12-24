@@ -2,7 +2,7 @@
 title: Identity Access Management with Keycloak
 permalink: /docs/sso/
 description: How to configure Identity Access Management (IAM) based on Keycloak for our Pi Kubernetes cluster. IAM provides centralized authentication and Single-Sign On (SSO) capabilities for the applications running in the cluster. Keycloak is an open-source Identity Access Management solution, providing centralized authentication and authorization services based on standard protocols and provides support for OpenID Connect, OAuth 2.0, and SAML.
-last_modified_at: "23-12-2026"
+last_modified_at: "24-12-2026"
 ---
 
 Centralized authentication and Single-Sign On can be implemented using [Keycloak](https://www.keycloak.org/).
@@ -51,70 +51,94 @@ Keycloak Operator is an implementation of Kubernetes Operator design pattern ena
 
 Keycloak requires a database to store its configuration and data. PostgreSQL is the recommended database for Keycloak.
 
-Deploy PosgreSQL database using [CloudNative-PG](https://cloudnative-pg.io/) operator and generate the secrets containing the database credentials
+Deploy PostgreSQL using the [CloudNative-PG](https://cloudnative-pg.io/) operator. In this cluster the database is the dedicated `postgres-keycloak` `Cluster` in the `databases` namespace, with the `keycloak_owner` role managed by a `DatabaseRole` and the `keycloak` database managed by a `Database` CR. Password ownership remains with Vault/External Secrets through `password.mode: secret`.
 
-Using CloudNative-PG a, keycload database cluster can be created. See details on how to install CloudNative-PG in ["Databases"](/docs/databases/).
-
-- Step 1. Create secret for keycloak admin user
+- Step 1. Create the secret for the Keycloak bootstrap admin user
 
   ```yaml
   apiVersion: v1
   kind: Secret
   metadata:
-    name: keycloak
+    name: keycloak-secret
     namespace: keycloak
   type: kubernetes.io/basic-auth
   data:
-      admin-password: <`echo -n 'supersecret1' | base64`>
+    username: <`echo -n 'admin' | base64`>
+    password: <`echo -n 'supersecret1' | base64`>
   ```
 
+- Step 2. Create the database credential secret
 
-- Step 2. Create secret for external database
+  The `DatabaseRole` consumes `keycloak-db-secret` in the `databases` namespace; the Keycloak CR consumes a `keycloak-db-secret` in the `keycloak` namespace. In this cluster both are synced from Vault by ExternalSecrets. The `databases` copy carries `cnpg.io/reload: "true"` so CNPG applies password changes promptly.
 
   ```yaml
   apiVersion: v1
   kind: Secret
   metadata:
     name: keycloak-db-secret
-    namespace: keycloak
+    namespace: databases
     labels:
       cnpg.io/reload: "true"
   type: kubernetes.io/basic-auth
   data:
-    username: <`echo -n 'keycloak' | base64`>
-    password: <`echo -n 'supersecret' | base64`>  
+    username: <`echo -n 'keycloak_owner' | base64`>
+    password: <`echo -n 'supersecret' | base64`>
   ```
 
-- Step 1. Create CloudNative PG database for keycloak
+- Step 3. Create the CloudNative-PG cluster, role and database
 
   ```yaml
   apiVersion: postgresql.cnpg.io/v1
   kind: Cluster
   metadata:
-    name: keycloak-db
-    namespace: keycloak
+    name: postgres-keycloak
+    namespace: databases
   spec:
-    instances: 3
-    imageName: ghcr.io/cloudnative-pg/postgresql:16.3-4
+    instances: 2
+    imageName: ghcr.io/cloudnative-pg/postgresql:18.6
     storage:
-      size: 10Gi
+      size: 5Gi
       storageClass: longhorn
     monitoring:
       enablePodMonitor: true
     bootstrap:
-      initdb:
-        database: keycloak
-        owner: keycloak
-        secret:
-          name: keycloak-db-secret
+      initdb: {}
     # Backup through the Barman Cloud plugin (optional). The ObjectStore with
     # the destination and credentials is created separately.
     plugins:
       - name: barman-cloud.cloudnative-pg.io
         isWALArchiver: true
         parameters:
-          barmanObjectName: keycloak-db
+          barmanObjectName: postgres-keycloak
+  ---
+  apiVersion: postgresql.cnpg.io/v1
+  kind: DatabaseRole
+  metadata:
+    name: keycloak-owner
+    namespace: databases
+  spec:
+    cluster:
+      name: postgres-keycloak
+    name: keycloak_owner
+    login: true
+    inherit: true
+    password:
+      mode: secret
+      secret: keycloak-db-secret
+  ---
+  apiVersion: postgresql.cnpg.io/v1
+  kind: Database
+  metadata:
+    name: keycloak-db
+    namespace: databases
+  spec:
+    name: keycloak
+    owner: keycloak_owner
+    cluster:
+      name: postgres-keycloak
   ```
+
+  The `DatabaseRole` object owns the `keycloak_owner` role and reads its password from the labeled `keycloak-db-secret`; the `Database` object creates the `keycloak` database owned by that role. See [Databases — DatabaseRole and Database CRDs](/docs/databases/) for the full `DatabaseRole` field reference and password modes.
 
   {{site.data.alerts.note}}
   Substitute variables (`${var}`) in the above yaml file before deploying helm chart.
@@ -129,19 +153,19 @@ Using CloudNative-PG a, keycload database cluster can be created. See details on
   apiVersion: barmancloud.cnpg.io/v1
   kind: ObjectStore
   metadata:
-    name: keycloak-db
-    namespace: keycloak
+    name: postgres-keycloak
+    namespace: databases
   spec:
     retentionPolicy: "30d"
     configuration:
-      destinationPath: s3://k3s-barman/keycloak-db
+      destinationPath: s3://k3s-barman/postgres-keycloak
       endpointURL: https://${S3_BACKUP_SERVER}:9091
       s3Credentials:
         accessKeyId:
-          name: keycloak-s3-secret
+          name: postgres-keycloak-s3-secret
           key: AWS_ACCESS_KEY_ID
         secretAccessKey:
-          name: keycloak-s3-secret
+          name: postgres-keycloak-s3-secret
           key: AWS_SECRET_ACCESS_KEY
       data:
         compression: bzip2
@@ -288,7 +312,7 @@ spec:
   # External Database connection
   db:
     vendor: postgres
-    host: keycloak-db-rw
+    host: postgres-keycloak-rw.databases.svc.cluster.local
     port: 5432
     database: keycloak
     usernameSecret:
@@ -301,7 +325,7 @@ spec:
   # Bootstrap admin account
   bootstrapAdmin:
     user:
-      secret: keycloak
+      secret: keycloak-secret
   # Enabling HTTP communications
   # Keycloak behing HTTP Proxy closing TLS connections
   http:
@@ -351,7 +375,7 @@ spec:
   # Bootstrap admin account
   bootstrapAdmin:
     user:
-      secret: keycloak
+      secret: keycloak-secret
 ```
 
 ##### Additional Options
