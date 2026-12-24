@@ -578,3 +578,62 @@ Rollback / caveats:
 Related runbooks: `ELASTIC-001` (health/restore), `ELASTIC-003` (ingestion failure), `OBS-006`
 (Prometheus capacity, for the memory change).
 
+## ELASTIC-006 Elasticsearch Native-Realm User Password Rotation
+
+<a id="runbook-elastic-006"></a>
+Runbook ID: `ELASTIC-006`
+Owner: Platform
+Severity: `Maintenance` or `SEV-2`
+
+Objective: Rotate a Terraform-managed Elasticsearch native-realm user password from Vault without breaking the consumer.
+
+Preconditions:
+- Elasticsearch is healthy; a current snapshot exists (`ELASTIC-001`/snapshot checks).
+- Vault and `config-elastic` Terraform CR are healthy; Vault path is `elastic/<user>`.
+- User is declared in `terraform/elastic/resources/users/<user>.json`; its password is applied only when `password_wo_version` changes.
+- Know the consumers:
+
+| Vault path | User / consumer |
+| --- | --- |
+| `elastic/admin` | ES native `admin` user (manual/admin use) |
+| `elastic/fluentd` | Fluentd/Fluent Bit and Fluentd external secret consumers |
+| `elastic/grafana` | Grafana Elasticsearch datasource |
+| `elastic/otel` | OpenTelemetry Collector Elasticsearch exporter |
+| `elastic/prometheus` | Prometheus Elasticsearch exporter |
+
+The ECK-generated `elastic` superuser (`efk-es-elastic-user`) and the `s3/elastic` snapshot S3 key are separate credentials and are not changed by this runbook.
+
+Procedure:
+
+1. Identify the target user JSON and all ExternalSecrets consuming its Vault path; notify users of the maintenance window.
+2. Rotate `elastic/<user>` in Vault through its owner (`terraform/vault`; do not use a bare `vault kv put` against a Terraform-managed path without reconciling state).
+3. Increment `password_wo_version` for that user in `terraform/elastic/resources/users/<user>.json` (for example `1` → `2`) in Git. This is required: changing Vault alone does not update the Elasticsearch user password.
+4. Commit/merge the Git change and reconcile the Elastic stack config Kustomization:
+
+```bash
+flux --context picluster-prod reconcile kustomization elastic-stack-config -n flux-system --with-source
+kubectl --context picluster-prod -n flux-system get terraform config-elastic
+```
+
+   Wait for `config-elastic` to apply the new password to Elasticsearch.
+5. Force ESO sync for the affected consumers and restart the pods that read credentials at startup:
+   - Fluentd deployment and Fluent Bit DaemonSet (`fluent` namespace).
+   - OTel Collector (`otel` namespace).
+   - Prometheus Elasticsearch exporter (`elastic` namespace).
+   - Grafana (`grafana` namespace) only if its datasource did not refresh or Grafana reports auth errors; the Grafana operator can update the datasource from its secret ref.
+6. Verify Elasticsearch authenticates the user with the new password, consumers recover without `security_exception`/`401`, and ESO reports `SecretSynced=True`.
+
+Verify:
+- `config-elastic` is `Ready=True` and applies with no auth error.
+- Fluentd/Fluent Bit, OTel collector, Prometheus exporter and Grafana Elasticsearch queries succeed; logs show no authentication failures.
+- Old password no longer authenticates.
+
+Rollback:
+1. Restore the previous `elastic/<user>` value through the Vault owner and increment `password_wo_version` again in Git.
+2. Reconcile `elastic-stack-config`, force ESO sync, and restart the affected consumers. Never assume the old ES password remains valid after the first update.
+
+References:
+- `terraform/elastic/users.tf`, `terraform/elastic/resources/users/*.json`
+- `kubernetes/platform/fluent/`, `kubernetes/platform/opentelemetry-collector/`, `kubernetes/platform/grafana/`, `kubernetes/platform/elastic-stack/`
+- `design/secrets-rotation-spike.md` — Elasticsearch native-user rotation caveat
+

@@ -379,6 +379,80 @@ References:
 - `ansible/requirements.yml` (`ricsanfre.vault`)
 - `runbooks/components/vault.md#runbook-vault-003` (backup and restore)
 
+## VAULT-007 Vault Root Token Rotation
+
+<a id="runbook-vault-007"></a>
+Runbook ID: `VAULT-007`
+Owner: Security and Platform
+Severity: `Maintenance` or `SEV-1`
+
+Objective: Replace the Vault root token used by controller-side automation and revoke the old token without breaking Vault consumers.
+
+Preconditions:
+- Vault is unsealed and healthy; a current snapshot exists (`VAULT-003`).
+- Access to `node1` (`/etc/vault/unseal.json`) and the controller (`~/.secrets/vault.env`).
+- Maintenance window; know which controller-side scripts use `VAULT_TOKEN from `~/.secrets/vault.env`.
+- Note: ESO (`external-secrets`), in-cluster Terraform CRs (`tf-runner`) and the Prometheus Vault Agent use Vault Kubernetes auth, not the root token.
+
+Procedure:
+
+1. Record current state and make sure the current root token works.
+
+```bash
+vault status
+vault token lookup
+```
+
+2. Create a replacement orphan root token and store it securely without echoing it into logs or chat.
+
+```bash
+umask 077
+vault token create -orphan -policy=root -format=json > /tmp/vault-root-token.json
+```
+
+3. Test the new token before changing the stored files.
+
+```bash
+NEW_TOKEN="$(jq -r '.auth.client_token' /tmp/vault-root-token.json)"
+VAULT_TOKEN="$NEW_TOKEN" vault token lookup
+```
+
+4. Update the root-token storage in both places, preserving `/etc/vault/unseal.json`'s `.keys`:
+   - `node1`: `/etc/vault/unseal.json` `.root_token` (file owned/readable only by the vault user/role).
+   - controller: `~/.secrets/vault.env` `VAULT_TOKEN`.
+
+   Do not print either token. Keep `/tmp/vault-root-token.json` only long enough to complete the cutover and remove it securely.
+
+5. Reconcile/verify the automation paths that use the root token (Ansible/Terraform modules invoked from the controller). Vault Kubernetes-auth consumers do not need token changes; confirm they remain healthy:
+
+```bash
+kubectl --context picluster-prod get externalsecrets -A
+kubectl --context picluster-prod -n flux-system get terraforms
+```
+
+6. Revoke the old token only after the new token and file updates are verified.
+
+```bash
+# Use the old root token value in the shell without printing it:
+vault token revoke "$OLD_TOKEN"
+```
+
+Verify:
+- New token `vault token lookup` succeeds; old token is rejected.
+- `/etc/vault/unseal.json` still contains the valid unseal key(s), and `vault-unseal.service` remains enabled.
+- ESO ExternalSecrets remain `SecretSynced=True`; Terraform CRs remain `Ready`; no Vault auth errors in controller logs.
+- Ansible/Terraform controller operations using `~/.secrets/vault.env` authenticate successfully.
+
+Rollback:
+
+1. Before revoking the old token, restore the old `.root_token` and `VAULT_TOKEN` values if the new token fails validation.
+2. If the old token was already revoked and access is lost, recover a new root token using the unseal keys (`vault operator generate-root`) or restore the Vault snapshot (`VAULT-003`), then update both files again.
+
+References:
+- `ansible/deploy_vault.yml` — writes `/etc/vault/unseal.json` and `~/.secrets/vault.env`
+- `runbooks/components/vault.md#runbook-vault-002`, `#runbook-vault-003`, `#runbook-vault-005`
+- Vault docs: https://developer.hashicorp.com/vault/docs/commands/operator/generate-root
+
 ## Credential Ownership and Rotation Baseline
 
 Operational summary for rotation procedures; see
