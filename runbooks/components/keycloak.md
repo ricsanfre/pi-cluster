@@ -352,80 +352,200 @@ attempting a restore. Since 2026-12-08 archives and backups go through the Barma
 (`ObjectStore/postgres-keycloak`); the in-tree Barman code is removed in CloudNativePG 1.32, so the
 plugin is required before that operator upgrade.
 
-## Rotate Keycloak Admin Credentials (Vault + Keycloak)
+## Rotate Keycloak Admin Credentials (Keycloak + Vault)
 
 <a id="runbook-keycloak-004"></a>
 Runbook ID: `KEYCLOAK-004`
 Owner: IAM Platform
 Severity: `SEV-2` or `Maintenance`
 
-Objective: Rotate admin credentials used by tofu-controller Keycloak provider.
+Objective: Rotate the existing Keycloak master-realm admin credential used by the tofu-controller Keycloak provider.
 
 Preconditions:
 
-- Identify current Vault secret path (`keycloak/admin`).
-- Ensure a fallback admin login exists.
+- Existing Keycloak admin login and a fallback admin session (or a second admin user) are available.
+- Vault access and knowledge of the owner of `secret/keycloak/admin`: `terraform/vault` generates its `password` value and writes `vault_kv_secret_v2` with `cas = 1` and `delete_all_versions = true`.
+- Maintenance window; `config-keycloak` Terraform CR is `Ready`.
+
+Important: `keycloak-secret` / `keycloak/admin` is wired to the `Keycloak` CR's
+`spec.bootstrapAdmin.user.secret` and to the Terraform provider. Keycloak uses the
+bootstrap credential only when creating the initial admin; changing the Kubernetes
+Secret or Vault value alone does **not** change an existing admin password. The
+password must be changed in Keycloak first.
 
 Procedure:
 
-1. Update `keycloak/admin` secret in Vault.
-2. Reconcile `keycloak-config` Kustomization and Terraform CR.
-3. Validate admin login and provider operations.
+1. Confirm the current admin secret and Terraform object names.
+
+```bash
+kubectl --context picluster-prod -n keycloak get keycloak keycloak -o jsonpath='{.spec.bootstrapAdmin.user.secret}{"\n"}'
+kubectl --context picluster-prod -n flux-system get terraform config-keycloak
+```
+
+2. Change the existing admin password in the Keycloak `master` realm using the
+   Admin Console (`https://iam.<cluster-domain>/admin/`) or the Keycloak Admin REST
+   API with the current admin credentials. Use the main `admin` account (or the
+   account whose credentials are stored at `keycloak/admin`). Do not print the new
+   password in shell history, logs or chat.
+
+3. Update `secret/keycloak/admin` in Vault to the same password.
+   - `terraform/vault` owns this path; do not use a bare `vault kv put` unless
+     ownership is being migrated in the same change, because the next
+     `make configure-vault` (`cas = 1`, `delete_all_versions = true`) can revert or
+     conflict with the value.
+   - Rotate through the Terraform owner (`terraform/vault`, then
+     `make configure-vault`), or update the Vault value and reconcile the Terraform
+     state so the next apply shows no drift. Record which path was used.
+   - Do not change `keycloak/pi-admin` here; that is a separate realm user managed by
+     `terraform/keycloak`.
+
+4. Reconcile the Keycloak Terraform CR and any ExternalSecret consuming the admin
+   password.
+
+```bash
+flux --context picluster-prod reconcile kustomization keycloak-config -n flux-system --with-source
+```
+
+5. Validate provider operations and admin login as described below. Existing user
+   sessions may remain valid until their tokens expire; invalidate sessions if the
+   credential was compromised (see `SEC-001`).
 
 Verify:
 
 ```bash
-kubectl -n flux-system get terraform config-keycloak
-kubectl -n flux-system describe terraform config-keycloak
+kubectl --context picluster-prod -n flux-system get terraform config-keycloak
+kubectl --context picluster-prod -n flux-system describe terraform config-keycloak
+kubectl --context picluster-prod -n keycloak get keycloak keycloak
 ```
+
+- `config-keycloak` is `Ready=True` and its latest plan/apply shows no auth error.
+- Admin login succeeds with the new password; the old password is rejected.
+- No `401`/`403` authentication errors in the Keycloak operator or Terraform runner
+  logs.
 
 Rollback:
 
-1. Restore previous admin secret values.
-2. Reconcile `keycloak-config` again.
+1. Restore the previous admin password in Keycloak using the fallback admin (or
+   recovery procedure).
+2. Restore the previous Vault value through its owner and reconcile Terraform state
+   if necessary; reconcile `keycloak-config`.
+3. Validate provider operations and admin login again.
 
 References:
+- `terraform/vault/resources/secrets/keycloak.json`, `terraform/vault/main.tf`
+- `terraform/keycloak/main.tf`, `kubernetes/platform/keycloak/app/base/keycloak.yaml`
+- `design/adr/0014-secrets-rotation-and-hot-reload.md`
 
-- If auth fails, verify secret keys match module variables (`username`, `password`).
-
-## Rotate OIDC Client Secrets (Grafana, Kiali, OAuth2-Proxy)
+## Rotate OIDC Client Secrets (Platform and E-Commerce)
 
 <a id="runbook-keycloak-005"></a>
 Runbook ID: `KEYCLOAK-005`
 Owner: IAM Platform
 Severity: `SEV-2` or `Maintenance`
 
-Objective: Rotate client credentials across Vault, Keycloak clients, and relying apps.
+Objective: Rotate OIDC client secrets across Vault, Keycloak clients, and relying apps.
 
 Preconditions:
 
-- Inventory impacted clients and consuming apps.
-- Communicate expected user session impact.
+- Inventory of impacted clients and consuming apps.
+- Understand the two client sets:
+  - **Platform clients** are declared in `terraform/keycloak/resources/clients/*.json`
+    and read Vault through `terraform/keycloak/clients.tf`.
+  - **E-commerce clients** are created by the `KeycloakRealmImport` CR in
+    `kubernetes/apps/e-commerce/config/keycloak/base/realm-import.yaml`. That CR only
+    imports/creates a realm; it does not update an existing realm. E-commerce client
+    rotation therefore requires the Keycloak Admin REST API/console (or migrating the
+    realm to a Terraform/API-managed path), not only an ExternalSecret change.
+- `terraform/vault` owns most Vault paths; do not use a bare `vault kv put` against
+  its generated paths unless ownership is migrated in the same change (see
+  `KEYCLOAK-004` and ADR 0014).
+- Communicate expected session impact to users.
 
 Procedure:
 
-1. Update Vault secrets:
-   - `grafana/oauth2`
-   - `kiali/oauth2`
-   - `oauth2-proxy/oauth2`
-2. Reconcile `keycloak-config` Terraform.
-3. Restart/reconcile consumers if they do not hot-reload secrets.
+1. Identify affected clients and consumers.
 
-Verify:
+   Platform clients and Vault paths (`terraform/keycloak/resources/clients/*.json`):
+
+   | Vault path | Client / consumer | Reload note |
+   | --- | --- | --- |
+   | `alertmanager/oauth2` | Alertmanager via Envoy Gateway `SecurityPolicy` | Gateway reconciles the Secret; verify OIDC |
+   | `prometheus/oauth2` | Prometheus via Envoy Gateway `SecurityPolicy` | Gateway reconciles the Secret; verify OIDC |
+   | `hubble/oauth2` | Hubble UI via Envoy Gateway `SecurityPolicy` | Gateway reconciles the Secret; verify OIDC |
+   | `longhorn/oauth2` | Longhorn UI via Envoy Gateway `SecurityPolicy` | Gateway reconciles the Secret; verify OIDC |
+   | `grafana/oauth2` | Grafana `grafana-env-secret` env | Restart Grafana pod |
+   | `kiali/oauth2` | Kiali `kiali` Secret mounted at `/kiali-secret/oidc-secret` | Restart Kiali pod |
+   | `kafbat-ui/oauth2` | Kafbat UI `kafbat-ui-oidc` env | Restart Kafbat UI pod |
+
+   E-commerce clients (`e-commerce/keycloak/clients/*`): `e-commerce-web`
+   (frontend), `cart-service`, `order-service`, `product-service`,
+   `reviews-service`, `user-service`, `notification-service`.
+
+2. Update the client secret in Keycloak and Vault consistently.
+   - **Platform clients:** update Vault through the owner (`terraform/vault`), then
+     reconcile `keycloak-config` so `terraform/keycloak` reads Vault and updates the
+     Keycloak client. Alternatively change the client in Keycloak and update Vault to
+     match; never leave Keycloak and Vault with different values.
+   - **E-commerce clients:** change each client's secret in the `e-commerce` realm via
+     the Keycloak Admin REST API or Admin Console, then update the matching Vault path
+     `/e-commerce/keycloak/clients/<client>` through its owner. A `KeycloakRealmImport`
+     apply or a new `keycloak-realm-secrets` value does not update existing clients.
+   - Update users only if their credentials are part of the same rotation; they are
+     separate from OIDC client secrets.
+
+3. Reconcile Terraform and force ESO sync for the affected consumers.
 
 ```bash
-kubectl -n flux-system get terraform config-keycloak
-kubectl -n keycloak get keycloak keycloak
+flux --context picluster-prod reconcile kustomization keycloak-config -n flux-system --with-source
+# Force a specific ExternalSecret to pick up the new Vault value immediately:
+kubectl --context picluster-prod -n <namespace> annotate externalsecret <name> force-sync=$(date +%s) --overwrite
 ```
+
+   For ESO target names, see `kubectl --context picluster-prod get externalsecret -A`.
+   The platform clients are consumed in `kube-prom-stack`, `kube-system` (Hubble),
+   `longhorn-system`, `grafana`, `kiali`, and `kafka`; e-commerce secrets are in
+   `e-commerce`.
+
+4. Restart consumers that read env or a mounted file once at startup.
+
+```bash
+kubectl --context picluster-prod -n grafana delete pod -l app=grafana
+kubectl --context picluster-prod -n kiali delete pod -l app.kubernetes.io/name=kiali
+kubectl --context picluster-prod -n kafka delete pod -l app.kubernetes.io/name=kafka-ui
+# For an affected e-commerce service, for example:
+kubectl --context picluster-prod -n e-commerce delete pod -l app.kubernetes.io/name=<service>
+```
+
+   Envoy Gateway `SecurityPolicy` consumers (Alertmanager, Prometheus, Hubble,
+   Longhorn) read the referenced Secret through the Gateway; verify that OIDC still
+   works and that the Gateway status is Ready. Do not restart the Gateway unless it
+   reports a stale Secret/config error.
+
+5. Verify.
+   - `config-keycloak` Terraform CR is `Ready=True`.
+   - Each affected OIDC console returns the expected redirect/login flow; old client
+     secret is rejected where testable; application logs show no `invalid_client` or
+     `401` errors.
+   - The `ExternalSecret`s are `SecretSynced=True` and the pods using them are Ready.
 
 Rollback:
 
-1. Restore previous client secrets in Vault.
-2. Reconcile affected apps and `keycloak-config`.
+1. Restore the previous client secret in Keycloak (Admin API/console) and in Vault
+   through its owner, keeping both equal.
+2. Reconcile `keycloak-config`, force-sync the affected ExternalSecrets, and restart
+   the affected consumers if the old secret is restored.
+3. Re-verify SSO login and provider operations.
 
 References:
-
-- `terraform/keycloak/resources/clients/*.json`
+- `terraform/keycloak/resources/clients/*.json`, `terraform/keycloak/clients.tf`
+- `kubernetes/platform/grafana/instance/components/sso/`
+- `kubernetes/platform/kiali/app/base/kiali-externalsecret.yaml`
+- `kubernetes/platform/kafka/kafbat-ui/components/oidc/`
+- `kubernetes/platform/kube-prometheus-stack/app/components/route/`
+- `kubernetes/platform/cilium/app/components/hubble/oauth2-external-secret.yaml`
+- `kubernetes/platform/longhorn/app/components/route/oauth2-external-secret.yaml`
+- `kubernetes/apps/e-commerce/config/keycloak/base/`
+- `design/adr/0014-secrets-rotation-and-hot-reload.md`
 
 ## Flux Kustomization Incident Triage
 

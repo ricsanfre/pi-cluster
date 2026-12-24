@@ -192,56 +192,98 @@ Rollback:
 2. Revert consumer configuration to last known working state.
 
 References:
-- `terraform/vault/resources/auth_backends/*.yaml`
-- `terraform/vault/resources/roles/*.yaml`
+- `terraform/vault/main.tf` — Kubernetes auth backend/config and service account token
+- `terraform/vault/resources/roles/*.json`
+- `terraform/vault/resources/policies/*.yaml`
 
-## VAULT-005 Vault Seal Migration and Key Rotation
+## VAULT-005 Vault Key Rotation and Seal Migration
 
 <a id="runbook-vault-005"></a>
 Runbook ID: `VAULT-005`
 Owner: Security and Platform
 Severity: `SEV-1` or `Maintenance`
 
-Objective: Safely migrate Vault seal mechanism (e.g., from Shamir to auto-unseal) and rotate unseal keys with minimal disruption.
+Objective: Safely rotate Vault's storage encryption key ring, rotate Shamir unseal keys, or migrate the seal mechanism with minimal disruption.
 
 Preconditions:
-- Access to Vault admin/root token and unseal keys.
-- Backup of Vault data and configuration.
-- Maintenance window approved.
+- Access to Vault admin/root token and the current unseal keys (`/etc/vault/unseal.json` on `node1`; controller copy in `~/.secrets/vault.env`).
+- Vault snapshot taken per `VAULT-003`.
+- Maintenance window approved; `/etc/vault/unseal.json` and `vault-unseal.service` reachable on `node1`.
+- The current deployment is single-node Vault with Shamir unseal (`ricsanfre.vault` role; `vault-unseal.service` reads `/etc/vault/unseal.json`).
+
+Key distinction:
+- `vault operator rotate` rotates the **storage encryption key ring**. It is online and does **not** change unseal keys.
+- `vault operator rekey` generates **new Shamir unseal key shares** (and a new root key). It does not rotate the storage encryption key ring.
 
 Procedure:
-1. Validate current seal configuration and backup status.
-  ```bash
-  vault status
-  vault operator key-status
-  vault operator unseal <key>
-  ```
-2. If migrating seal type (e.g., to auto-unseal):
-  - Update Vault config file with new seal stanza (e.g., KMS, HSM, etc).
-  - Restart Vault and verify new seal mechanism is active.
-  - Unseal Vault if required.
-3. If rotating unseal keys (Shamir):
-  - Initiate key rotation:
-    ```bash
-    vault operator rotate
-    ```
-  - Distribute new unseal keys securely to key holders.
-  - Validate old keys are invalidated.
-4. Test unseal and recovery with new keys/mechanism.
-5. Reconcile dependent consumers and monitor for auth/seal errors.
 
-Verify:
-- Vault operates with new seal mechanism or rotated keys.
-- Unseal process works as expected.
-- No disruption to secret consumers.
+1. Record current status and confirm no rekey is in progress.
+
+```bash
+vault status
+vault operator rekey -status
+```
+
+2. Rotate the storage encryption key ring (optional, separate from unseal keys).
+
+```bash
+vault operator rotate
+```
+
+3. Rotate Shamir unseal keys, if required. Do not use `vault operator rotate` for this.
+
+```bash
+vault operator rekey -init -key-shares=<shares> -key-threshold=<threshold>
+# Record the nonce printed by -init, then complete the rekey with the current key(s):
+vault operator rekey -nonce=<nonce> <current-unseal-key>
+```
+
+   - For the current single-share setup, provide the one current key from
+     `/etc/vault/unseal.json`. Vault prints the new unseal key(s); distribute them
+     securely to the key holders.
+   - Update `/etc/vault/unseal.json` on `node1`: replace the `.keys` array with the
+     new unseal key(s) and preserve the existing `.root_token` value (the file is
+     the JSON returned by `/v1/sys/init`; the unseal service reads `.keys[]`). Keep
+     the role's ownership/permissions. Do not paste key material into tickets or
+     chat.
+   - Confirm `systemctl is-enabled vault-unseal` is `enabled`; the oneshot service
+     reads the updated file on the next Vault start.
+
+4. If migrating the seal mechanism (for example, Shamir to auto-unseal):
+   - This is a future migration, not a configuration file present in this repo
+     today. The seal configuration is owned by the `ricsanfre.vault` Ansible role
+     and `ansible/deploy_vault.yml`, with variables in `ansible/vars/picluster.yml`.
+   - Change the role/template/config in Git, take a snapshot, and follow the
+     seal-migration procedure in the Vault documentation for the chosen seal type.
+     A seal migration requires a Vault restart and unseal; do not do it in the same
+     step as an unseal-key rekey without a verified snapshot.
+
+5. Verify.
+
+```bash
+vault status
+vault operator rekey -status
+```
+
+- `vault status` shows `Sealed: false` and the expected `Seal Type`, `Total Shares`, and `Threshold`.
+- No rekey is in progress.
+- `/v1/sys/health` returns `200` for the active node.
+- If a maintenance restart is part of the window, confirm `vault-unseal.service` unseals Vault and all ExternalSecrets return to `SecretSynced`.
+- Confirm dependent consumers have no new auth or seal errors.
 
 Rollback:
-1. Restore previous Vault config and restart service if migration fails.
-2. Use backup to recover Vault state if key rotation causes lockout.
+
+1. Encryption key-ring rotation does not change unseal keys; no rollback is required. Keep the snapshot as the recovery point.
+2. After a completed rekey, old unseal keys are no longer valid. If lockout occurs, restore the pre-change snapshot (`VAULT-003`) and unseal with the keys that match that snapshot; do not assume the old keys still work.
+3. If a seal migration fails, revert the Ansible role/config change, restart Vault, and unseal with the keys valid for the current storage state. Do not edit the seal stanza directly on the host.
 
 References:
-- `terraform/vault/resources/seal_config.yaml`
-- Vault official docs: https://developer.hashicorp.com/vault/docs/seal
+- `ansible/deploy_vault.yml`, `ansible/vars/picluster.yml` (`vault_unseal*`, `vault_version`)
+- `docs/_docs/vault.md` — initialization, unseal and Vault configuration
+- `runbooks/components/vault.md#runbook-vault-003` — backup and restore
+- Vault docs: https://developer.hashicorp.com/vault/docs/commands/operator/rekey
+- Vault docs: https://developer.hashicorp.com/vault/docs/commands/operator/rotate
+- Vault docs: https://developer.hashicorp.com/vault/docs/seal
 
 ## VAULT-006 Vault Server Upgrade and Unseal
 
@@ -336,3 +378,21 @@ References:
 - `ansible/deploy_vault.yml`, `ansible/vars/picluster.yml` (`vault_version`, `vault_unseal*`)
 - `ansible/requirements.yml` (`ricsanfre.vault`)
 - `runbooks/components/vault.md#runbook-vault-003` (backup and restore)
+
+## Credential Ownership and Rotation Baseline
+
+Operational summary for rotation procedures; see
+`design/adr/0014-secrets-rotation-and-hot-reload.md` and
+`design/secrets-rotation-spike.md` for the full per-service matrix.
+
+| Vault path / credential | Writer / owner | Consumer and reload note |
+| --- | --- | --- |
+| Most `secret/*` generated values (OAuth2, Kafka, S3 IAM, Elastic, database, e-commerce) | `terraform/vault` (`make configure-vault`); `cas = 1`, `delete_all_versions = true` | ESO syncs to Kubernetes Secrets; restart env consumers or use operator-native reconciliation. Do not use bare `vault kv put` against these paths without reconciling ownership/state. |
+| `certmanager/ionos`, `bind9/ddns`, `flux/github-pat`, `alertmanager/telegram`, `ingress/basic-auth` | Ansible stage 5 (`make load-external-services-keys`, from controller secret files) | ESO/Flux consumers as applicable; rotate at the external issuer first, then reload the controller file and rerun the Ansible stage. |
+| `s3/*` RustFS IAM user keys | Vault generated by `terraform/vault`; applied to RustFS by `terraform/minio` (`make configure-minio`) | `terraform/minio` currently lacks write-only/`update_secret` rotation wiring; a Vault change alone is not guaranteed to rotate the RustFS IAM key. Verify before rotating. |
+| `keycloak/admin`, platform `keycloak` clients/users, `e-commerce/keycloak/*` | Vault generated by `terraform/vault`; platform clients/users applied by `terraform/keycloak` (`config-keycloak`) | `keycloak/admin` is bootstrap-only for Keycloak: change the existing admin in Keycloak; e-commerce realm is `KeycloakRealmImport` create-only — rotate via Admin API. See `KEYCLOAK-004`, `KEYCLOAK-005`. |
+| `elastic/*` | Vault generated by `terraform/vault`; applied by `terraform/elastic` (`config-elastic`) | Bump `password_wo_version` in `terraform/elastic/resources/users/*.json` for the target user; ESO consumers need restart/reconcile. |
+| TLS Certificates and internal CA | cert-manager (`Certificate` resources; internal CA `cert-manager/root-secret`) | Automatic certificate renewal; internal CA trust rotation is a separate manual procedure. |
+| Vault root token / unseal keys | Host files `/etc/vault/unseal.json` (`node1`) and controller `~/.secrets/vault.env` | Manual rotation; see `VAULT-005` and `SEC-001`. `terraform/vault` and Ansible read the root token from the controller file. |
+
+Related design record: `design/adr/0014-secrets-rotation-and-hot-reload.md` (Proposed).
