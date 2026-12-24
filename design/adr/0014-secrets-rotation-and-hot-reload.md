@@ -133,6 +133,123 @@ Adopt a **layered, per-credential-family strategy**:
 - Automated rotation for credentials without a safe target-side update path
   until a maintenance/overlap procedure is agreed (see spike note).
 
+## Rotation Expiry and Control Plane
+
+The delivery layer (ESO + reload/operator reconciliation) does not answer when a
+secret is due or how a rotation is forced. A separate control plane is required.
+This section records the design inputs and the Terraform changes that must be
+decided before implementation.
+
+### Policy due date vs enforced expiration
+
+- **Vault KV v2 static secrets have no expiration.** ESO `refreshInterval` is a
+  sync interval, not a TTL; a Kubernetes Secret or `ExternalSecret` does not
+  expire.
+- **Policy due date:** a Git-declared interval/date says when a credential
+  should be rotated. It is enforced by the scheduler/alerts and the per-family
+  rotation procedure, not by Vault.
+- **Enforced expiration** exists only where the target supports it:
+  - cert-manager `Certificate` `NotAfter` (automatic renewal);
+  - CNPG `DatabaseRole` `password.mode: generate` with
+    `duration`/`renewBefore` and PostgreSQL `VALID UNTIL` (future option; not
+    currently adopted);
+  - Vault dynamic-secret leases (future, if a DB engine is adopted);
+  - Valkey operator internal system users, if `passwordRotation.intervalDays`
+    is enabled (current manifest does not enable it).
+  - Static Kafka SCRAM, Keycloak clients, Elasticsearch native users, RustFS
+    IAM keys and Schema Registry Basic auth have no native expiry in the
+    current setup; their due date is policy-only.
+
+### Proposed control-plane components
+
+1. **Git rotation policy registry.** Data-driven policy per Vault path/family
+   (not per Kubernetes copy): `path`/`prefix`, `owner`, `period`/due interval,
+   warning/grace window, `rotation_mode` (`manual`, `native`, `automated`),
+   `strategy` (`overlap`, `maintenance`), runbook ID and handler. Prefer a
+   dedicated registry (for example under `terraform/vault/resources/rotation/`
+   or a Flux-generated ConfigMap) so one policy covers every namespace
+   consumer, rather than duplicating metadata in each ExternalSecret.
+2. **Runtime status store.** Non-secret state: `last_rotated_at`,
+   `next_rotation_at`, `last_result`, policy version. Two candidate stores:
+   - **Vault KV v2 `custom_metadata`** (provider supports `custom_metadata`):
+     close to the secret and visible from Vault, but requires a writer and
+     conflicts with Terraform ownership unless Terraform owns/ignores those
+     fields deliberately.
+   - **Kubernetes ConfigMap/status owned by the rotation controller** (with a
+     policy ConfigMap from Git): avoids giving a controller Vault metadata
+     write access and avoids Terraform state conflict; recommended as the
+     initial implementation. Runtime fields can optionally be mirrored into
+     Vault metadata after ownership is settled.
+3. **Scheduler and alerts.** A small Flux-managed CronJob/Deployment using a
+   dedicated Vault Kubernetes-auth role (never the root token). It evaluates
+   policy + runtime status, exports Prometheus metrics
+   (`secret_rotation_due`, `secret_rotation_overdue`,
+   `last_successful_rotation_timestamp`) and uses the existing
+   Prometheus/Alertmanager → Telegram path for due/overdue/failure alerts. It
+   must not rotate non-overlap credentials without a maintenance window or
+   approval.
+4. **Per-family handlers and force triggers.** Each family has a handler or
+   runbook that executes the staged sequence (target system → Vault → ESO sync
+   → reload/restart → verify → revoke old). Manual force triggers use the same
+   handler/runbook (for example a Make target or one-off Kubernetes Job);
+   native triggers are `cnpg.io/rotatePassword` for CNPG `mode: generate`,
+   cert-manager reissuance, Vault lease revocation, or the relevant operator
+   mechanism. Emergency compromise rotation remains `SEC-001`.
+5. **Expiry controls per family** follow the matrix in
+   `design/secrets-rotation-spike.md`; native expiry is preferred where
+   available, but static external credentials remain policy-driven and require
+   a real target update to revoke the old value.
+
+### Terraform modifications required
+
+Current `terraform/vault/main.tf` is a first-creation seeder, not a rotator:
+
+- It reads every entry in `terraform/vault/resources/secrets/*.json` and creates
+  a `random_password` (and first-character helper) for each path, writing the
+  generated value into `vault_kv_secret_v2` with `cas = 1` and
+  `delete_all_versions = true`.
+- Passwords are generated once when the resource is created; there is no
+  `time_rotating`, TTL or scheduled rotation trigger. Applying Terraform after
+  an external Vault write can conflict with `cas`/state and remove version
+  history, and the current module has no rotation-policy metadata.
+- `terraform/vault` is run manually via `make configure-vault`/Ansible, while
+  `terraform/keycloak` and `terraform/elastic` run as in-cluster Flux
+  `Terraform` CRs; any control-plane writer must account for both paths.
+
+Design decisions and Terraform changes to make:
+
+- [ ] **Choose one writer per path.** Recommended: Terraform creates the
+  initial secret value for Terraform-owned paths, then hands ongoing rotation
+  of that path to the rotation controller/handler; alternatively Terraform
+  remains the writer only where all consumers and ordering can be coordinated.
+  Never let `terraform/vault` and the rotation controller overwrite the same
+  path.
+- [ ] Extend the secret/rotation registry schema with policy fields (or add a
+  dedicated policy registry) and generate/attach policy metadata.
+- [ ] Decide the status store (ConfigMap vs Vault `custom_metadata`) and, if
+  Vault metadata is used, add `custom_metadata` to `vault_kv_secret_v2` with
+  explicit ownership/lifecycle handling so Terraform does not continuously
+  revert controller updates.
+- [ ] Stop relying on `delete_all_versions = true` for rotating paths (retain
+  KV versions for rollback/audit); review `cas = 1` and add a safe
+  `lifecycle`/ownership transition (`ignore_changes` or removal from Terraform
+  management) for externally rotated values. Test the chosen behavior in dev
+  before applying to prod.
+- [ ] Do not use `time_rotating`/random replacement as a blind rotator: it
+  replaces only Vault data and cannot update Keycloak, Elasticsearch, Kafka,
+  RustFS or CNPG atomically; if used for a narrow Terraform-owned family,
+  require an ordered handler/verification step.
+- [ ] Add write-only/state protection where supported so Terraform plan/state
+  does not store new password values; keep the existing `password_wo_version`
+  workflow for `terraform/elastic` and add `update_secret`/write-only support
+  for `terraform/minio`.
+- [ ] Test in dev: create a secret via Terraform, simulate an external rotation,
+  run `make configure-vault`/reconcile the relevant Terraform CR, and verify
+  Terraform neither rolls back the value nor fails on `cas`/version history.
+
+Open decisions: policy registry location/schema, status store, exact Terraform
+ownership handoff mechanism, and which families are safe to automate first.
+
 ## Options Considered
 
 ### Option 1: Layered ESO + Reloader + operator-native + staged rotation (selected)
