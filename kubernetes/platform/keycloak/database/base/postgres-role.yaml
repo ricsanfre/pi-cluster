@@ -1,10 +1,6 @@
 # CloudNativePG — Keycloak PostgreSQL role
 #
-# Phase 1 of the inline managed.roles -> DatabaseRole migration:
-# add the DatabaseRole object while postgres-cluster.yaml still owns the role.
-# The Cluster spec takes precedence, so this DatabaseRole stays inactive
-# (applied=false) until phase 2 removes the inline entry.
-#
+# This DatabaseRole object is the sole owner of the Keycloak database role.
 # The password remains owned and rotated externally (Vault -> ESO) through the
 # labeled username/password Secret in this namespace.
 ---

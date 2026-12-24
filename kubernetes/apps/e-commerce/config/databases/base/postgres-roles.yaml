@@ -1,12 +1,8 @@
 # CloudNativePG — E-commerce PostgreSQL roles
 #
-# Phase 1 of the inline managed.roles -> DatabaseRole migration:
-# add the DatabaseRole objects while postgres-cluster.yaml still owns these
-# roles. The Cluster spec takes precedence, so the DatabaseRole objects stay
-# inactive (applied=false) until phase 2 removes the inline entries.
-#
-# Passwords remain owned and rotated externally (Vault -> ESO) through the
-# labeled username/password Secrets in this namespace.
+# These DatabaseRole objects are the sole owners of the e-commerce database
+# roles. Passwords remain owned and rotated externally (Vault -> ESO) through
+# the labeled username/password Secrets in this namespace.
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: DatabaseRole

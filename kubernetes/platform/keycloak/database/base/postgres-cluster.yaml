@@ -34,11 +34,4 @@ spec:
       - sourceLabels: [__meta_kubernetes_pod_name]
         targetLabel: pod
 
-  managed:
-    roles:
-      - name: keycloak_owner
-        ensure: present
-        login: true
-        inherit: true
-        passwordSecret:
-          name: keycloak-db-secret
+  # Role is managed by the DatabaseRole resource in postgres-role.yaml.

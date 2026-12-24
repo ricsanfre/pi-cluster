@@ -41,17 +41,4 @@ spec:
       - sourceLabels: [__meta_kubernetes_pod_name]
         targetLabel: pod
 
-  managed:
-    roles:
-      - name: users_owner
-        ensure: present
-        login: true
-        inherit: true
-        passwordSecret:
-          name: users-db-secret
-      - name: orders_owner
-        ensure: present
-        login: true
-        inherit: true
-        passwordSecret:
-          name: orders-db-secret
+  # Roles are managed by the DatabaseRole resources in postgres-roles.yaml.
