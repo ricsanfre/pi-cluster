@@ -451,6 +451,48 @@ with `make -C dev dev-down`.
   application namespaces (or pushing it to Vault) still needs a design decision.
   No application connection was made to the rotated role in this PoC.
 
+### Test 4 — CNPG `DatabaseRole` migration with external Secrets (`mode: secret`)
+
+- Environment: dev k3d, CNPG `1.31.0`, ESO `3.0.0`, Vault dev; throwaway namespace.
+- ESO target Secret used `type: kubernetes.io/basic-auth`, label
+  `cnpg.io/reload: "true"`, and explicit `username`/`password` from Vault;
+  `ExternalSecret` reached `Ready=True`.
+- An inline `Cluster.spec.managed.roles` role `spike_role` reconciled and
+  authenticated with a test Job (`spike_role|1`).
+- Adding a `DatabaseRole` while the inline role still existed produced
+  `applied=false` with message
+  `database role is already managed by the CNPG cluster`, as expected.
+- Removing the inline `managed.roles` entry made the `DatabaseRole` take over:
+  `applied=true`, `observedGeneration=1`, and the auth Job still succeeded.
+- Rotating the Vault value externally and forcing ESO sync changed the
+  `PasswordSecretChange` condition (`3637` → `4888`) with `applied=true`; the
+  auth Job succeeded with the new Secret (`spike_role|1`).
+- One test detail: connecting to the default `postgres` database failed with
+  `permission denied for database "postgres"` (`CONNECT` privilege); creating a
+  `Database` owned by `spike_role` fixed the test. This was not a password failure.
+- The production migration used existing target Secrets that remain `Opaque`
+  (Kubernetes Secret `type` is immutable); CNPG successfully read their
+  `username`/`password` keys, and after the two-step rollout all three prod
+  `DatabaseRole` objects reached `applied=true`.
+
+#### Options for managing rotation secrets in CNPG
+
+1. **External ownership with `password.mode: secret` — current option.**
+   - Vault/ESO remains the password owner and rotator; CNPG reads the Secret in
+     the `databases` namespace. `cnpg.io/reload: "true"` applies changes promptly.
+   - App namespaces keep their own ESO-synced Secrets, so no cross-namespace
+     Secret distribution is needed.
+   - Does not give CNPG auto-rotation; app pods still need restart/reload after
+     rotation. Fits the existing Vault/ESO architecture.
+2. **CNPG ownership with `password.mode: generate` — future option.**
+   - CNPG generates and rotates the password with `duration`/`renewBefore` (or
+     manual `cnpg.io/rotatePassword`), and owns the generated
+     `<databaseRole-name>-password` Secret in the CNPG namespace.
+   - Native rotation, but the generated Secret must be distributed to
+     application namespaces (or pushed to Vault); PostgreSQL has a single
+     password per role, so rotation invalidates the old password immediately.
+   - Requires monitoring `status.password` expiration and a distribution design.
+
 ### Teardown
 
 `make -C dev dev-down` stopped RustFS/Vault and deleted the k3d cluster; kubectl
