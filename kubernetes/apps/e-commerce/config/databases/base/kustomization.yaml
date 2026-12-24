@@ -5,6 +5,7 @@ kind: Kustomization
 namespace: databases
 resources:
   - postgres-cluster.yaml
+  - postgres-roles.yaml
   - postgres-databases.yaml
   - postgres-externalsecrets.yaml
   - mongodb-community.yaml
