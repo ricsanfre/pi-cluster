@@ -2,7 +2,7 @@
 title: Databases
 permalink: /docs/databases/
 description: How to deploy databases in Kubernetes cluster. Leveraging cloud-native operators such as CloudNative-PG, MongoDB, and Valkey
-last_modified_at: "08-12-2026"
+last_modified_at: "24-12-2026"
 
 ---
 
@@ -296,19 +296,22 @@ During database bootstrap secrets for the database user can be specified:
   ```
 
 
-### Creating multiple databases with the Database CRD
+### Creating multiple databases and roles with the Database and DatabaseRole CRDs
 
-CloudNative-PG provides a `Database` custom resource that allows you to declaratively create and manage multiple databases within a single PostgreSQL cluster — each owned by a separate role. This is especially useful for microservice architectures where each service gets its own logical database, avoiding shared schemas while reusing the same underlying PostgreSQL cluster.
+CloudNative-PG provides `DatabaseRole` and `Database` custom resources that declare roles and logical databases as standalone Kubernetes objects, instead of embedding role definitions in the `Cluster` resource. This is useful for microservice architectures where each service gets its own logical database and role while reusing the same PostgreSQL cluster.
 
-The typical pattern involves three steps:
+`DatabaseRole` was introduced in CloudNative-PG 1.30, and the `password` stanza (`mode: secret`, `generate`, `external`, `setNull`, plus generated password rotation) is available from 1.31. In this cluster, passwords remain owned and rotated externally through Vault and External Secrets; therefore the manifests use `password.mode: secret` rather than CNPG-generated passwords.
 
-1. **Define the roles** on the `Cluster` resource via `spec.managed.roles`
-2. **Create the databases** using the `Database` CRD, each referencing an owner role
+The typical pattern involves four steps:
+
+1. **Create the `Cluster`** without inline `spec.managed.roles` (`initdb: {}`)
+2. **Define the roles** with `DatabaseRole` resources, each referencing a password Secret
 3. **Supply role passwords** via Kubernetes Secrets (optionally managed by ExternalSecrets)
+4. **Create the databases** using the `Database` CRD, each referencing an owner role
 
-#### Step 1 — Cluster with managed roles
+#### Step 1 — Cluster without inline roles
 
-Define a `Cluster` that declares roles but does not create a default database (`initdb: {}`):
+Define a `Cluster` that does not create a default database (`initdb: {}`) and leaves role ownership to `DatabaseRole` resources:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -318,7 +321,7 @@ metadata:
   namespace: databases
 spec:
   instances: 2
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.4
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.6
 
   resources:
     requests:
@@ -339,21 +342,7 @@ spec:
   bootstrap:
     initdb: {}
 
-  # Roles are created by the operator with passwords from the referenced Secrets
-  managed:
-    roles:
-      - name: users_owner
-        ensure: present
-        login: true
-        inherit: true
-        passwordSecret:
-          name: users-db-secret
-      - name: orders_owner
-        ensure: present
-        login: true
-        inherit: true
-        passwordSecret:
-          name: orders-db-secret
+  # Roles are managed by DatabaseRole resources, not by spec.managed.roles.
 
   # Backup through the Barman Cloud plugin (see "Configuring backup to an
   # external Object Store"): the destination and credentials live in an
@@ -365,14 +354,64 @@ spec:
         barmanObjectName: postgres-ecommerce
 ```
 
+{{site.data.alerts.note}}
+
+Do not declare the same role in both `Cluster.spec.managed.roles` and a `DatabaseRole`. When both exist, the `Cluster` specification takes precedence and the `DatabaseRole` remains `applied=false` with the message `database role is already managed by the CNPG cluster`. To migrate an existing inline role safely, add the `DatabaseRole` first while the inline entry is still present, then remove the inline entry in a second change.
+
+{{site.data.alerts.end}}
+
+#### Step 2 — Create DatabaseRole resources
+
+Create one `DatabaseRole` per PostgreSQL role. The `DatabaseRole`, its `Cluster`, and the password `Secret` must be in the same namespace:
+
+```yaml
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: users-owner
+  namespace: databases
+spec:
+  cluster:
+    name: postgres-ecommerce
+  name: users_owner
+  login: true
+  inherit: true
+  password:
+    mode: secret
+    secret: users-db-secret
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: orders-owner
+  namespace: databases
+spec:
+  cluster:
+    name: postgres-ecommerce
+  name: orders_owner
+  login: true
+  inherit: true
+  password:
+    mode: secret
+    secret: orders-db-secret
+```
+
 Where:
-- `initdb: {}`: Creates an empty PostgreSQL instance without a default application database
-- `managed.roles[].ensure: present`: The operator creates the PostgreSQL role and keeps it in sync
-- `managed.roles[].passwordSecret`: Each role's login password is read from the referenced Kubernetes Secret
+- `metadata.name`: Kubernetes object name (DNS-compatible, for example `users-owner`)
+- `spec.name`: PostgreSQL role name (`users_owner`)
+- `password.mode: secret`: reads the role password from the referenced Secret; CNPG does not generate or rotate it. This keeps Vault/External Secrets as the password owner.
+- `password.mode: generate`: alternative where CNPG generates and rotates the password. Add `duration`/`renewBefore` to enable scheduled rotation; the operator owns a generated Secret named `<databaseRole-name>-password`. Because PostgreSQL stores a single password per role, rotation invalidates the old password immediately, and the generated Secret must still be distributed to application namespaces.
 
-#### Step 2 — Create role password secrets
+Other `DatabaseRole` constraints:
 
-Each role needs a Kubernetes Secret with the password (these can be created manually or via ExternalSecrets):
+- Password Secrets should contain `username` (matching `spec.name`) and `password`; add `cnpg.io/reload: "true"` so CNPG applies changes promptly.
+- Reserved roles (`postgres`, `streaming_replica`, `pg_*`, `cnpg_*`) cannot be managed with `DatabaseRole`.
+- `DatabaseRole` does not support `ensure: absent`; removal uses `databaseRoleReclaimPolicy` (`retain` by default, or `delete` to drop the role).
+- Creating a `DatabaseRole` for a role that already exists adopts it and reconciles all role attributes to the manifest; review attributes before migrating an inline role.
+
+#### Step 3 — Create role password secrets
+
+Each role needs a Kubernetes Secret containing `username` and `password`; these can be created manually or, in this cluster, via ExternalSecrets backed by Vault:
 
 ```yaml
 apiVersion: v1
@@ -380,8 +419,11 @@ kind: Secret
 metadata:
   name: users-db-secret
   namespace: databases
-type: Opaque
+  labels:
+    cnpg.io/reload: "true"
+type: kubernetes.io/basic-auth
 stringData:
+  username: users_owner
   password: "<users-owner-password>"
 ---
 apiVersion: v1
@@ -389,18 +431,21 @@ kind: Secret
 metadata:
   name: orders-db-secret
   namespace: databases
-type: Opaque
+  labels:
+    cnpg.io/reload: "true"
+type: kubernetes.io/basic-auth
 stringData:
+  username: orders_owner
   password: "<orders-owner-password>"
 ```
 
 {{site.data.alerts.tip}}
 
-For production deployments, manage role passwords with ExternalSecrets backed by a Vault instance rather than manually-created Secrets. See the e-commerce database configuration in `kubernetes/apps/e-commerce/config/databases/base/postgres-externalsecrets.yaml` for a complete example using Vault as the secret backend.
+For production deployments, manage role passwords with ExternalSecrets backed by Vault rather than manually-created Secrets. The e-commerce configuration in `kubernetes/apps/e-commerce/config/databases/base/postgres-externalsecrets.yaml` projects `username`/`password` and adds `cnpg.io/reload: "true"`; see also `postgres-roles.yaml` for the matching `DatabaseRole` objects.
 
 {{site.data.alerts.end}}
 
-#### Step 3 — Create databases with the Database CRD
+#### Step 4 — Create databases with the Database CRD
 
 Apply `Database` custom resources — one per application database:
 
