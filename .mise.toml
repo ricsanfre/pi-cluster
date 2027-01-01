@@ -3,7 +3,7 @@
 # Single source of truth for CLI tool versions: the host provisions them with
 # `mise install`, and the ansible-runner image installs this same file with
 # mise during the Docker build.
-kubectl = "1.37.4"
+kubectl = "1.38.0"
 flux2 = "2.10.2"
 velero = "1.18.4"
 istioctl = "1.32.2"
