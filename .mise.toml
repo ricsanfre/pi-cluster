@@ -5,7 +5,7 @@
 # mise during the Docker build.
 kubectl = "1.37.4"
 flux2 = "2.10.2"
-velero = "1.18.4"
+velero = "1.19.0"
 istioctl = "1.32.2"
 helm = "4.3.3"
 opentofu = "1.13.12"
